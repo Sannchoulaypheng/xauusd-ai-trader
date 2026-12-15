@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>XAUUSD AI Trading Monitor</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 2rem; }
+    .card { background: #1e293b; padding: 1.5rem; border-radius: 10px; margin-bottom: 1rem; }
+    button { padding: 0.75rem 1.25rem; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; margin-right: 0.5rem; }
+    .stop { background: #ef4444; color: white; }
+    .start { background: #22c55e; color: white; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { padding: 0.6rem; border-bottom: 1px solid #334155; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>XAUUSD AI Automated Trading Dashboard</h1>
+  <div class="card">
+    <p><strong>Live Gold Ask:</strong> <span id="price">--</span> | <strong>Last Signal:</strong> <span id="signal">--</span></p>
+    <p><strong>Bot Status:</strong> <span id="status">ACTIVE</span></p>
+    <button class="stop" onclick="setKillSwitch(true)">EMERGENCY STOP (KILL-SWITCH)</button>
+    <button class="start" onclick="setKillSwitch(false)">RESUME TRADING</button>
+  </div>
+  <div class="card">
+    <h3>Recent AI Trade Signals (PostgreSQL)</h3>
+    <table>
+      <thead><tr><th>ID</th><th>Action</th><th>Price</th><th>SL</th><th>TP</th><th>Confidence</th></tr></thead>
+      <tbody id="logs"></tbody>
+    </table>
+  </div>
+  <script>
+    const API = "http://localhost:8150";
+    async function setKillSwitch(active) {
+      await fetch(`${API}/kill-switch?active=${active}`, { method: "POST" });
+      loadData();
+    }
+    async function loadData() {
+      const res = await fetch(`${API}/logs`);
+      const data = await res.json();
+      document.getElementById("price").innerText = data.state.latest_price;
+      document.getElementById("signal").innerText = data.state.last_signal;
+      document.getElementById("status").innerText = data.state.kill_switch ? "STOPPED (KILL-SWITCH ON)" : "ACTIVE";
+      document.getElementById("logs").innerHTML = data.logs.map(l =>
+        `<tr><td>${l.id}</td><td>${l.action}</td><td>${l.price}</td><td>${l.sl}</td><td>${l.tp}</td><td>${l.confidence}</td></tr>`
+      ).join("");
+    }
+    setInterval(loadData, 3000);
+    loadData();
+  </script>
+</body>
+</html>
