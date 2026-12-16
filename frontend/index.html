@@ -2,49 +2,765 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>XAUUSD AI Trading Monitor</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>XAUUSD AI Quant Terminal</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 2rem; }
-    .card { background: #1e293b; padding: 1.5rem; border-radius: 10px; margin-bottom: 1rem; }
-    button { padding: 0.75rem 1.25rem; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; margin-right: 0.5rem; }
-    .stop { background: #ef4444; color: white; }
-    .start { background: #22c55e; color: white; }
-    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
-    th, td { padding: 0.6rem; border-bottom: 1px solid #334155; text-align: left; }
+    :root {
+      --bg-base: #0b0e14;
+      --bg-panel: #131722;
+      --bg-card: #1e222d;
+      --border: #2a2e39;
+      --text-main: #d1d4dc;
+      --text-muted: #787b86;
+      --accent-blue: #2962ff;
+      --accent-gold: #f59e0b;
+      --green: #089981;
+      --red: #f23645;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    /* Header */
+    header {
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      padding: 0.65rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .brand { display: flex; align-items: center; gap: 0.65rem; }
+    .brand-badge {
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #000;
+      font-weight: 800;
+      padding: 0.25rem 0.55rem;
+      border-radius: 4px;
+      font-size: 0.82rem;
+    }
+    .brand h1 { font-size: 1.08rem; font-weight: 600; color: #fff; }
+
+    .view-switcher { display: flex; gap: 0.4rem; }
+    .view-btn {
+      background: var(--bg-card);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      padding: 0.45rem 0.9rem;
+      border-radius: 5px;
+      font-weight: 600;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .view-btn.active {
+      background: var(--accent-blue);
+      color: #fff;
+      border-color: var(--accent-blue);
+    }
+
+    .controls { display: flex; align-items: center; gap: 0.5rem; }
+    .status-pill {
+      padding: 0.28rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .status-active { background: rgba(8, 153, 129, 0.2); color: #26a69a; border: 1px solid var(--green); }
+    .status-stopped { background: rgba(242, 54, 69, 0.2); color: #ef5350; border: 1px solid var(--red); }
+
+    button {
+      padding: 0.5rem 0.9rem;
+      border: none;
+      border-radius: 5px;
+      font-weight: 600;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.92; }
+    .btn-stop { background: var(--red); color: #fff; }
+    .btn-start { background: var(--green); color: #fff; }
+    .btn-primary { background: var(--accent-blue); color: #fff; width: 100%; }
+
+    /* Workspace Grid */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      gap: 6px;
+      padding: 6px;
+    }
+    @media (max-width: 1120px) { .workspace { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Chart + Bottom-Left Live Signal HUD */
+    .chart-wrapper {
+      position: relative;
+      height: 600px;
+      width: 100%;
+    }
+    .chart-box { height: 100%; width: 100%; }
+
+    .signal-hud {
+      position: absolute;
+      bottom: 42px;
+      left: 58px;
+      z-index: 20;
+      background: rgba(19, 23, 34, 0.92);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent-gold);
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+      min-width: 290px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    }
+    .hud-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.45rem;
+    }
+    .hud-title { font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .hud-signal {
+      font-size: 1.15rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.35rem;
+    }
+    .hud-levels {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.5rem;
+      background: var(--bg-card);
+      padding: 0.45rem 0.6rem;
+      border-radius: 5px;
+      font-size: 0.78rem;
+      margin-top: 0.4rem;
+    }
+    .hud-levels span { display: block; font-size: 0.66rem; color: var(--text-muted); }
+
+    /* Right Column: News/Calendar Top + Account Balance & Auto SL/TP Bottom */
+    .right-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      height: 600px;
+    }
+
+    .news-panel { flex: 1; min-height: 270px; }
+    .tabs {
+      display: flex;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      flex: 1;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: 0;
+      padding: 0.55rem 0.4rem;
+      border-bottom: 2px solid transparent;
+      font-size: 0.76rem;
+    }
+    .tab-btn.active {
+      color: #fff;
+      border-bottom-color: var(--accent-blue);
+      background: var(--bg-panel);
+    }
+    .tab-content { display: none; height: calc(100% - 34px); width: 100%; }
+    .tab-content.active { display: block; }
+
+    /* Bottom-Right Account Balance & Risk Config Card */
+    .account-card {
+      padding: 0.85rem;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .card-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--accent-gold);
+      margin-bottom: 0.55rem;
+      display: flex;
+      justify-content: space-between;
+    }
+    .balance-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.45rem;
+      margin-bottom: 0.75rem;
+    }
+    .bal-box {
+      background: var(--bg-card);
+      padding: 0.45rem 0.65rem;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+    .bal-box label { font-size: 0.66rem; color: var(--text-muted); display: block; }
+    .bal-box strong { font-size: 0.95rem; font-variant-numeric: tabular-nums; color: #fff; }
+
+    .risk-form {
+      border-top: 1px solid var(--border);
+      padding-top: 0.65rem;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.45rem;
+    }
+    .form-group { display: flex; flex-direction: column; gap: 0.2rem; }
+    .form-group label { font-size: 0.68rem; color: var(--text-muted); }
+    .form-group input, .form-group select {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 0.38rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.8rem;
+    }
+
+    /* Backtest View */
+    .backtest-view {
+      display: none;
+      padding: 1rem;
+      margin: 6px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .backtest-view.active { display: block; }
+    .bt-controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 0.75rem;
+      background: var(--bg-card);
+      padding: 0.9rem;
+      border-radius: 6px;
+      margin-bottom: 1rem;
+      align-items: end;
+    }
+    .bt-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    .bt-canvas-wrap {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    /* Bottom Ledger */
+    .bottom-section {
+      margin: 0 6px 6px 6px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.85rem 1rem;
+    }
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.6rem;
+    }
+    .section-header h3 { font-size: 0.9rem; color: #fff; }
+    .table-wrap { max-height: 220px; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th {
+      position: sticky;
+      top: 0;
+      background: var(--bg-card);
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.7rem;
+      padding: 0.55rem 0.7rem;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    td { padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    .badge-buy { background: rgba(8, 153, 129, 0.2); color: #26a69a; padding: 0.15rem 0.45rem; border-radius: 4px; font-weight: 700; }
+    .badge-sell { background: rgba(242, 54, 69, 0.2); color: #ef5350; padding: 0.15rem 0.45rem; border-radius: 4px; font-weight: 700; }
   </style>
 </head>
 <body>
-  <h1>XAUUSD AI Automated Trading Dashboard</h1>
-  <div class="card">
-    <p><strong>Live Gold Ask:</strong> <span id="price">--</span> | <strong>Last Signal:</strong> <span id="signal">--</span></p>
-    <p><strong>Bot Status:</strong> <span id="status">ACTIVE</span></p>
-    <button class="stop" onclick="setKillSwitch(true)">EMERGENCY STOP (KILL-SWITCH)</button>
-    <button class="start" onclick="setKillSwitch(false)">RESUME TRADING</button>
+
+  <!-- Live Market Ticker Tape -->
+  <div class="tradingview-widget-container">
+    <div class="tradingview-widget-container__widget"></div>
+    <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-ticker-tape.js" async>
+    {
+      "symbols": [
+        { "proName": "OANDA:XAUUSD", "title": "Gold / USD" },
+        { "proName": "TVC:DXY", "title": "US Dollar Index" },
+        { "proName": "FX_IDC:EURUSD", "title": "EUR / USD" },
+        { "proName": "FOREXCOM:SPXUSD", "title": "S&P 500" },
+        { "proName": "BITSTAMP:BTCUSD", "title": "Bitcoin" }
+      ],
+      "showSymbolLogo": true,
+      "isTransparent": false,
+      "displayMode": "adaptive",
+      "colorTheme": "dark",
+      "locale": "en"
+    }
+    </script>
   </div>
-  <div class="card">
-    <h3>Recent AI Trade Signals (PostgreSQL)</h3>
-    <table>
-      <thead><tr><th>ID</th><th>Action</th><th>Price</th><th>SL</th><th>TP</th><th>Confidence</th></tr></thead>
-      <tbody id="logs"></tbody>
-    </table>
+
+  <!-- Header -->
+  <header>
+    <div class="brand">
+      <span class="brand-badge">XAUUSD AI</span>
+      <h1>Autonomous Gold Trading Terminal</h1>
+    </div>
+
+    <div class="view-switcher">
+      <button class="view-btn active" id="btn-live-view" onclick="switchMainView('live')">Live Trading Desk</button>
+      <button class="view-btn" id="btn-bt-view" onclick="switchMainView('backtest')">Strategy Backtest</button>
+    </div>
+
+    <div class="controls">
+      <span id="status" class="status-pill status-active">ACTIVE</span>
+      <button class="btn-stop" onclick="setKillSwitch(true)">KILL-SWITCH</button>
+      <button class="btn-start" onclick="setKillSwitch(false)">RESUME</button>
+    </div>
+  </header>
+
+  <!-- LIVE TRADING DESK VIEW -->
+  <div id="live-view" class="workspace">
+    <!-- Left: TradingView Chart + Bottom-Left Live Signal HUD -->
+    <div class="panel chart-wrapper">
+      <div class="chart-box" id="tv_chart_container"></div>
+
+      <!-- Live AI Signal Overlay Box -->
+      <div class="signal-hud">
+        <div class="hud-header">
+          <span class="hud-title">Live AI Signal Engine</span>
+          <span id="hud-conf" style="font-size:0.75rem; font-weight:700; color:var(--accent-gold);">Conf: --</span>
+        </div>
+        <div class="hud-signal">
+          <span id="hud-action" style="color: #fff;">HOLD</span>
+          <span id="hud-ask" style="font-size:0.9rem; color:var(--accent-gold);">@ --</span>
+        </div>
+        <div id="hud-reason" style="font-size:0.74rem; color:var(--text-muted);">Waiting for MT5 stream...</div>
+        <div class="hud-levels">
+          <div><span>EMA 50</span><strong id="hud-ema">--</strong></div>
+          <div><span>Auto SL</span><strong id="hud-sl" style="color:#ef5350;">--</strong></div>
+          <div><span>Auto TP</span><strong id="hud-tp" style="color:#26a69a;">--</strong></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: News/Calendar + Account Balance & Auto SL/TP -->
+    <div class="right-stack">
+      <div class="panel news-panel">
+        <div class="tabs">
+          <button class="tab-btn active" onclick="switchTab('news', this)">Gold News</button>
+          <button class="tab-btn" onclick="switchTab('calendar', this)">Calendar</button>
+          <button class="tab-btn" onclick="switchTab('ta', this)">Technicals</button>
+        </div>
+
+        <div id="tab-news" class="tab-content active">
+          <div class="tradingview-widget-container" style="height:100%;width:100%">
+            <div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>
+            <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-timeline.js" async>
+            {
+              "feedMode": "symbol",
+              "symbol": "OANDA:XAUUSD",
+              "isTransparent": true,
+              "displayMode": "regular",
+              "width": "100%",
+              "height": "100%",
+              "colorTheme": "dark",
+              "locale": "en"
+            }
+            </script>
+          </div>
+        </div>
+
+        <div id="tab-calendar" class="tab-content">
+          <div class="tradingview-widget-container" style="height:100%;width:100%">
+            <div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>
+            <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-events.js" async>
+            {
+              "colorTheme": "dark",
+              "isTransparent": true,
+              "width": "100%",
+              "height": "100%",
+              "locale": "en",
+              "importanceFilter": "0,1",
+              "countryFilter": "us,eu,gb,jp"
+            }
+            </script>
+          </div>
+        </div>
+
+        <div id="tab-ta" class="tab-content">
+          <div class="tradingview-widget-container" style="height:100%;width:100%">
+            <div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div>
+            <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-technical-analysis.js" async>
+            {
+              "interval": "15m",
+              "width": "100%",
+              "isTransparent": true,
+              "height": "100%",
+              "symbol": "OANDA:XAUUSD",
+              "showIntervalTabs": true,
+              "displayMode": "single",
+              "locale": "en",
+              "colorTheme": "dark"
+            }
+            </script>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom-Right: MT5 Account Balance & Custom Auto SL/TP Panel -->
+      <div class="account-card">
+        <div class="card-title">
+          <span>MT5 Demo Account</span>
+          <span id="acc-login" style="color:var(--text-muted); font-weight:500;">ID: --</span>
+        </div>
+
+        <div class="balance-grid">
+          <div class="bal-box">
+            <label>Balance</label>
+            <strong id="acc-balance">$10,000.00</strong>
+          </div>
+          <div class="bal-box">
+            <label>Equity</label>
+            <strong id="acc-equity">$10,000.00</strong>
+          </div>
+          <div class="bal-box">
+            <label>Floating PnL</label>
+            <strong id="acc-profit">$0.00</strong>
+          </div>
+          <div class="bal-box">
+            <label>Free Margin / Open</label>
+            <strong id="acc-margin">$10,000 (0)</strong>
+          </div>
+        </div>
+
+        <div class="card-title" style="margin-bottom:0.35rem;">
+          <span>Custom Auto SL & TP</span>
+          <span id="risk-saved" style="color:#26a69a; font-size:0.7rem;"></span>
+        </div>
+        <div class="risk-form">
+          <div class="form-group">
+            <label>Calculation Mode</label>
+            <select id="risk-mode">
+              <option value="FIXED_USD">Fixed $ Move (Points)</option>
+              <option value="ATR">ATR Multiplier (x)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Lot Size</label>
+            <input type="number" id="risk-lot" step="0.01" min="0.01" value="0.01" />
+          </div>
+          <div class="form-group">
+            <label>Auto Stop Loss (SL)</label>
+            <input type="number" id="risk-sl" step="0.5" min="0.1" value="10.0" />
+          </div>
+          <div class="form-group">
+            <label>Auto Take Profit (TP)</label>
+            <input type="number" id="risk-tp" step="0.5" min="0.1" value="20.0" />
+          </div>
+          <div style="grid-column: span 2; margin-top: 0.25rem;">
+            <button class="btn-primary" onclick="saveRiskConfig()">Apply Auto SL / TP to Live Bot</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
+
+  <!-- STRATEGY BACKTEST VIEW -->
+  <div id="backtest-view" class="backtest-view">
+    <h2 style="font-size:1.05rem; color:#fff; margin-bottom:0.75rem;">XAUUSD Historical Strategy Backtester (M15)</h2>
+
+    <div class="bt-controls">
+      <div class="form-group">
+        <label>Initial Balance ($)</label>
+        <input type="number" id="bt-balance" value="10000" />
+      </div>
+      <div class="form-group">
+        <label>Lot Size</label>
+        <input type="number" id="bt-lot" step="0.01" value="0.01" />
+      </div>
+      <div class="form-group">
+        <label>Auto SL ($ Move)</label>
+        <input type="number" id="bt-sl" step="0.5" value="10" />
+      </div>
+      <div class="form-group">
+        <label>Auto TP ($ Move)</label>
+        <input type="number" id="bt-tp" step="0.5" value="20" />
+      </div>
+      <div class="form-group">
+        <label>Historical Candles</label>
+        <input type="number" id="bt-bars" value="300" min="100" max="2000" />
+      </div>
+      <button class="btn-primary" onclick="executeBacktest()">Run Backtest</button>
+    </div>
+
+    <div class="bt-stats">
+      <div class="bal-box"><label>Final Balance</label><strong id="bt-final">--</strong></div>
+      <div class="bal-box"><label>Net Profit / Loss</label><strong id="bt-net">--</strong></div>
+      <div class="bal-box"><label>Win Rate</label><strong id="bt-winrate">--</strong></div>
+      <div class="bal-box"><label>Total Trades (W/L)</label><strong id="bt-trades">--</strong></div>
+      <div class="bal-box"><label>Max Drawdown</label><strong id="bt-dd" style="color:#ef5350;">--</strong></div>
+    </div>
+
+    <div class="bt-canvas-wrap">
+      <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.4rem;">Simulated Account Equity Curve ($)</div>
+      <canvas id="equity-chart" height="95"></canvas>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Side</th><th>Entry</th><th>Exit</th><th>Result</th><th>PnL ($)</th><th>Balance ($)</th></tr>
+        </thead>
+        <tbody id="bt-rows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Bottom PostgreSQL Signal Ledger -->
+  <div class="bottom-section">
+    <div class="section-header">
+      <h3>PostgreSQL AI Trade Signal Ledger (Live Sync)</h3>
+      <span style="font-size: 0.76rem; color: var(--text-muted);" id="last-updated">Syncing...</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Signal ID</th>
+            <th>Symbol</th>
+            <th>Action</th>
+            <th>Entry Price</th>
+            <th>Stop Loss (SL)</th>
+            <th>Take Profit (TP)</th>
+            <th>AI Confidence</th>
+          </tr>
+        </thead>
+        <tbody id="logs"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
   <script>
+    new TradingView.widget({
+      "autosize": true,
+      "symbol": "OANDA:XAUUSD",
+      "interval": "15",
+      "timezone": "Asia/Bangkok",
+      "theme": "dark",
+      "style": "1",
+      "locale": "en",
+      "enable_publishing": false,
+      "hide_side_toolbar": false,
+      "allow_symbol_change": true,
+      "studies": ["STD;EMA"],
+      "container_id": "tv_chart_container"
+    });
+
     const API = "http://localhost:8150";
+    let configInitialized = false;
+
+    function switchMainView(view) {
+      document.getElementById("live-view").style.display = view === "live" ? "grid" : "none";
+      document.getElementById("backtest-view").classList.toggle("active", view === "backtest");
+      document.getElementById("btn-live-view").classList.toggle("active", view === "live");
+      document.getElementById("btn-bt-view").classList.toggle("active", view === "backtest");
+      if (view === "backtest") executeBacktest();
+    }
+
+    function switchTab(tabName, btn) {
+      document.querySelectorAll(".tab-content").forEach(el => el.classList.remove("active"));
+      document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
+      document.getElementById("tab-" + tabName).classList.add("active");
+      btn.classList.add("active");
+    }
+
     async function setKillSwitch(active) {
       await fetch(`${API}/kill-switch?active=${active}`, { method: "POST" });
       loadData();
     }
-    async function loadData() {
-      const res = await fetch(`${API}/logs`);
-      const data = await res.json();
-      document.getElementById("price").innerText = data.state.latest_price;
-      document.getElementById("signal").innerText = data.state.last_signal;
-      document.getElementById("status").innerText = data.state.kill_switch ? "STOPPED (KILL-SWITCH ON)" : "ACTIVE";
-      document.getElementById("logs").innerHTML = data.logs.map(l =>
-        `<tr><td>${l.id}</td><td>${l.action}</td><td>${l.price}</td><td>${l.sl}</td><td>${l.tp}</td><td>${l.confidence}</td></tr>`
-      ).join("");
+
+    async function saveRiskConfig() {
+      const payload = {
+        risk_mode: document.getElementById("risk-mode").value,
+        lot_size: parseFloat(document.getElementById("risk-lot").value),
+        custom_sl_value: parseFloat(document.getElementById("risk-sl").value),
+        custom_tp_value: parseFloat(document.getElementById("risk-tp").value),
+      };
+      const res = await fetch(`${API}/risk-config`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const msg = document.getElementById("risk-saved");
+        msg.innerText = "Saved!";
+        setTimeout(() => (msg.innerText = ""), 2500);
+        loadData();
+      }
     }
-    setInterval(loadData, 3000);
+
+    async function executeBacktest() {
+      const payload = {
+        initial_balance: parseFloat(document.getElementById("bt-balance").value),
+        lot_size: parseFloat(document.getElementById("bt-lot").value),
+        sl_points: parseFloat(document.getElementById("bt-sl").value),
+        tp_points: parseFloat(document.getElementById("bt-tp").value),
+        bars: parseInt(document.getElementById("bt-bars").value, 10),
+      };
+      const res = await fetch(`${API}/backtest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+
+      document.getElementById("bt-final").innerText = `$${data.final_balance.toLocaleString()}`;
+      const netEl = document.getElementById("bt-net");
+      netEl.innerText = `${data.net_profit >= 0 ? "+" : ""}$${data.net_profit.toFixed(2)}`;
+      netEl.style.color = data.net_profit >= 0 ? "#26a69a" : "#ef5350";
+      document.getElementById("bt-winrate").innerText = `${data.win_rate}%`;
+      document.getElementById("bt-trades").innerText = `${data.total_trades} (${data.wins}W / ${data.losses}L)`;
+      document.getElementById("bt-dd").innerText = `${data.max_drawdown_pct}%`;
+
+      drawEquityChart(data.equity_curve);
+
+      document.getElementById("bt-rows").innerHTML = data.recent_trades.map(t => `
+        <tr>
+          <td>${t.time}</td>
+          <td><span class="${t.side === 'BUY' ? 'badge-buy' : 'badge-sell'}">${t.side}</span></td>
+          <td>${t.entry.toFixed(2)}</td>
+          <td>${t.exit.toFixed(2)}</td>
+          <td>${t.result}</td>
+          <td style="color:${t.pnl >= 0 ? '#26a69a' : '#ef5350'};">${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}</td>
+          <td>$${t.balance.toFixed(2)}</td>
+        </tr>
+      `).join("");
+    }
+
+    function drawEquityChart(curve) {
+      const canvas = document.getElementById("equity-chart");
+      const ctx = canvas.getContext("2d");
+      canvas.width = canvas.parentElement.clientWidth - 24;
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      if (!curve || curve.length < 2) return;
+      const minV = Math.min(...curve);
+      const maxV = Math.max(...curve);
+      const range = maxV - minV || 1;
+
+      ctx.strokeStyle = "#2962ff";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      curve.forEach((val, idx) => {
+        const x = (idx / (curve.length - 1)) * w;
+        const y = h - 10 - ((val - minV) / range) * (h - 20);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    async function loadData() {
+      try {
+        const res = await fetch(`${API}/logs`);
+        const data = await res.json();
+        const st = data.state;
+
+        // Populate Risk Form inputs once on first load
+        if (!configInitialized) {
+          document.getElementById("risk-mode").value = st.risk_mode;
+          document.getElementById("risk-lot").value = st.lot_size;
+          document.getElementById("risk-sl").value = st.custom_sl_value;
+          document.getElementById("risk-tp").value = st.custom_tp_value;
+          configInitialized = true;
+        }
+
+        // Update Live Signal HUD on Chart
+        const actionEl = document.getElementById("hud-action");
+        actionEl.innerText = st.last_signal;
+        actionEl.style.color = st.last_signal === "BUY" ? "#26a69a" : (st.last_signal === "SELL" ? "#ef5350" : "#fff");
+        document.getElementById("hud-ask").innerText = st.latest_price ? `@ $${Number(st.latest_price).toFixed(2)}` : "@ --";
+        document.getElementById("hud-conf").innerText = `Conf: ${Math.round((st.confidence || 0) * 100)}%`;
+        document.getElementById("hud-reason").innerText = st.signal_reason || "";
+        document.getElementById("hud-ema").innerText = st.ema50 ? Number(st.ema50).toFixed(2) : "--";
+        document.getElementById("hud-sl").innerText = st.sl_price ? Number(st.sl_price).toFixed(2) : "--";
+        document.getElementById("hud-tp").innerText = st.tp_price ? Number(st.tp_price).toFixed(2) : "--";
+
+        // Update MT5 Account Balance Card
+        const acc = st.account || {};
+        document.getElementById("acc-login").innerText = acc.login ? `ID: ${acc.login}` : "Demo Account";
+        document.getElementById("acc-balance").innerText = `$${Number(acc.balance || 10000).toLocaleString(undefined, {minimumFractionDigits: 2})}`;
+        document.getElementById("acc-equity").innerText = `$${Number(acc.equity || 10000).toLocaleString(undefined, {minimumFractionDigits: 2})}`;
+        const pnl = Number(acc.profit || 0);
+        const pnlEl = document.getElementById("acc-profit");
+        pnlEl.innerText = `${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`;
+        pnlEl.style.color = pnl >= 0 ? "#26a69a" : "#ef5350";
+        document.getElementById("acc-margin").innerText = `$${Number(acc.free_margin || 0).toFixed(0)} (${acc.open_positions || 0})`;
+
+        // Status Pill
+        const statusEl = document.getElementById("status");
+        if (st.kill_switch) {
+          statusEl.innerText = "KILL-SWITCH ON";
+          statusEl.className = "status-pill status-stopped";
+        } else {
+          statusEl.innerText = "ACTIVE";
+          statusEl.className = "status-pill status-active";
+        }
+
+        // PostgreSQL Logs Table
+        document.getElementById("logs").innerHTML = data.logs.map(l => {
+          const badgeClass = l.action === "SELL" ? "badge-sell" : "badge-buy";
+          return `<tr>
+            <td>#${l.id}</td>
+            <td><strong>${l.symbol || "XAUUSD"}</strong></td>
+            <td><span class="${badgeClass}">${l.action}</span></td>
+            <td>${Number(l.price).toFixed(2)}</td>
+            <td style="color: #ef5350;">${Number(l.sl).toFixed(2)}</td>
+            <td style="color: #26a69a;">${Number(l.tp).toFixed(2)}</td>
+            <td>${(Number(l.confidence) * 100).toFixed(0)}%</td>
+          </tr>`;
+        }).join("");
+
+        document.getElementById("last-updated").innerText = "Synced: " + new Date().toLocaleTimeString();
+      } catch (err) {
+        document.getElementById("last-updated").innerText = "Backend offline";
+      }
+    }
+
+    setInterval(loadData, 2500);
     loadData();
   </script>
 </body>
