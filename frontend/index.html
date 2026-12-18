@@ -135,6 +135,20 @@
       box-shadow: 0 0 16px rgba(16, 185, 129, 0.7);
       opacity: 1;
     }
+    .mode-btn.active-pullback {
+      background: linear-gradient(135deg, #6366f1, #0ea5e9);
+      color: #fff;
+      border-color: #a5b4fc;
+      box-shadow: 0 0 15px rgba(99, 102, 241, 0.65);
+      opacity: 1;
+    }
+    .mode-btn.active-tick_scalp {
+      background: linear-gradient(135deg, #ec4899, #d946ef);
+      color: #fff;
+      border-color: #f9a8d4;
+      box-shadow: 0 0 16px rgba(236, 72, 153, 0.75);
+      opacity: 1;
+    }
 
     .multi-ai-btn {
       background: rgba(245, 158, 11, 0.14);
@@ -173,6 +187,8 @@
     .status-sniper { background: rgba(139, 92, 246, 0.24); color: #67e8f9; border: 1px solid #8b5cf6; }
     .status-news { background: rgba(239, 68, 68, 0.24); color: #fb923c; border: 1px solid #ef4444; }
     .status-ultimate { background: rgba(16, 185, 129, 0.24); color: #6ee7b7; border: 1px solid #10b981; }
+    .status-pullback { background: rgba(99, 102, 241, 0.24); color: #a5b4fc; border: 1px solid #6366f1; }
+    .status-tick_scalp { background: rgba(236, 72, 153, 0.24); color: #f9a8d4; border: 1px solid #ec4899; }
     .status-multi { background: linear-gradient(135deg, rgba(6, 182, 212, 0.24), rgba(139, 92, 246, 0.24)); color: #a5f3fc; border: 1px solid #06b6d4; }
     .status-stopped { background: rgba(242, 54, 69, 0.2); color: #ef5350; border: 1px solid var(--red); }
 
@@ -381,7 +397,52 @@
     .hud-mode-sniper { background: rgba(139, 92, 246, 0.26); color: #67e8f9; border: 1px solid #8b5cf6; }
     .hud-mode-news { background: rgba(239, 68, 68, 0.24); color: #fb923c; border: 1px solid #ef4444; }
     .hud-mode-ultimate { background: rgba(16, 185, 129, 0.24); color: #6ee7b7; border: 1px solid #10b981; }
+    .hud-mode-pullback { background: rgba(99, 102, 241, 0.24); color: #a5b4fc; border: 1px solid #6366f1; }
+    .hud-mode-tick_scalp { background: rgba(236, 72, 153, 0.26); color: #f9a8d4; border: 1px solid #ec4899; }
     .hud-mode-off { background: rgba(242, 54, 69, 0.2); color: #ef5350; border: 1px solid #f23645; }
+    .hud-tick-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem;
+      background: rgba(236, 72, 153, 0.12);
+      border: 1px solid rgba(236, 72, 153, 0.42);
+      border-radius: 5px;
+      padding: 0.28rem 0.55rem;
+      margin-top: 0.4rem;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: #f9a8d4;
+      font-variant-numeric: tabular-nums;
+    }
+    .hud-tick-strip.visible { display: flex; }
+    .hud-cooldown-note {
+      display: none;
+      align-items: center;
+      gap: 0.45rem;
+      background: rgba(242, 54, 69, 0.16);
+      border: 1px solid rgba(242, 54, 69, 0.55);
+      border-left: 3px solid #f59e0b;
+      border-radius: 5px;
+      padding: 0.34rem 0.55rem;
+      margin-top: 0.4rem;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: #fca5a5;
+      line-height: 1.3;
+    }
+    .hud-cooldown-note.visible { display: flex; }
+    .hud-cooldown-tag {
+      background: rgba(245, 158, 11, 0.24);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      padding: 0.08rem 0.38rem;
+      border-radius: 3px;
+      font-size: 0.62rem;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      flex-shrink: 0;
+    }
     .hud-meta-row {
       display: flex;
       justify-content: space-between;
@@ -594,6 +655,42 @@
       border-color: rgba(242, 54, 69, 0.45);
     }
     .mt5-ctrl-btn.btn-clear:hover { background: rgba(242, 54, 69, 0.32); color: #fff; }
+    .mt5-ctrl-btn.btn-retrain {
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.28), rgba(245, 158, 11, 0.24));
+      color: #fde68a;
+      border-color: rgba(245, 158, 11, 0.6);
+      font-weight: 700;
+    }
+    .mt5-ctrl-btn.btn-retrain:hover {
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.45), rgba(245, 158, 11, 0.4));
+      color: #fff;
+    }
+    .mt5-ctrl-btn.btn-retrain:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+    .retrain-modal-card {
+      max-width: 600px;
+      max-height: 85vh;
+      overflow-y: auto;
+    }
+    .retrain-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+    .retrain-subtable {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    .retrain-subtable th, .retrain-subtable td {
+      padding: 0.35rem 0.5rem;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
     .mt5-date-input {
       background: var(--bg-card);
       color: #d1d4dc;
@@ -722,14 +819,16 @@
     </div>
 
     <div class="controls">
-      <div class="mode-switcher" id="mode-switcher" title="Single-click to switch AI mode (Unlock Multi-AI for up to 3 core models + independent SNIPER)">
+      <div class="mode-switcher" id="mode-switcher" title="Single-click to switch AI mode (Unlock Multi-AI for up to 5 core models + independent SNIPER)">
         <button id="btn-mode-normal" class="mode-btn" onclick="handleModeClick('NORMAL')" ondblclick="handleModeDblClick('NORMAL')">NORMAL AI <span class="mode-sub">(1 pos)</span></button>
         <button id="btn-mode-aggressive" class="mode-btn" onclick="handleModeClick('AGGRESSIVE')" ondblclick="handleModeDblClick('AGGRESSIVE')">AGGRESSIVE SCALP <span class="mode-sub">(1 pos)</span></button>
-        <button id="btn-mode-sniper" class="mode-btn active-sniper" onclick="handleModeClick('SNIPER')" ondblclick="handleModeDblClick('SNIPER')" title="Independent Solo AI — does not count toward the 3 core AI limit">SNIPER <span class="mode-sub">(3+ solo)</span></button>
+        <button id="btn-mode-sniper" class="mode-btn active-sniper" onclick="handleModeClick('SNIPER')" ondblclick="handleModeDblClick('SNIPER')" title="Independent Solo AI — SNIPER (1 pos | SL $4.00 / TP $6.00 | BE @ +$2.00) — does not count toward the 5 core AI limit">SNIPER <span class="mode-sub">(1 pos)</span></button>
         <button id="btn-mode-news" class="mode-btn" onclick="handleModeClick('NEWS')" ondblclick="handleModeDblClick('NEWS')">NEWS HUNTER <span class="mode-sub">(2+ pos)</span></button>
         <button id="btn-mode-ultimate" class="mode-btn" onclick="handleModeClick('ULTIMATE')" ondblclick="handleModeDblClick('ULTIMATE')">ULTIMATE <span class="mode-sub">(ensemble)</span></button>
+        <button id="btn-mode-pullback" class="mode-btn" onclick="handleModeClick('PULLBACK')" ondblclick="handleModeDblClick('PULLBACK')">PULLBACK <span class="mode-sub">(ema20)</span></button>
+        <button id="btn-mode-tick_scalp" class="mode-btn" onclick="handleModeClick('TICK_SCALP')" ondblclick="handleModeDblClick('TICK_SCALP')" title="Breathing-Room Tick-Footprint & Fast-Cut Scalper (SL $2.80 / Fast-Cut $2.00)">TICK SCALP <span class="mode-sub">(fast-cut)</span></button>
       </div>
-      <button id="btn-multi-ai" class="multi-ai-btn" onclick="handleMultiAiButton()" title="Unlock Multi-AI Mode to run up to 3 core AIs + independent SNIPER (4 total)">&#x1F512; UNLOCK 3x AI</button>
+      <button id="btn-multi-ai" class="multi-ai-btn" onclick="handleMultiAiButton()" title="Unlock Multi-AI Mode to run up to 5 core AIs + independent SNIPER (6 total)">&#x1F512; UNLOCK 5x AI</button>
       <span id="status" class="status-pill status-sniper">SNIPER ACTIVE</span>
       <button class="btn-stop" onclick="setKillSwitch(true)">KILL-SWITCH</button>
       <button class="btn-start" onclick="setKillSwitch(false)">RESUME</button>
@@ -777,6 +876,14 @@
           <span id="hud-ask" style="font-size:0.9rem; color:var(--accent-gold);">@ --</span>
         </div>
         <div id="hud-reason" style="font-size:0.74rem; color:#b2b5be; line-height:1.35;">Waiting for MT5 stream...</div>
+        <div id="hud-tick-strip" class="hud-tick-strip">
+          <span style="color:#ec4899; font-size:0.65rem; text-transform:uppercase; letter-spacing:0.4px;">TICK FLOW</span>
+          <span id="hud-tick-text">BuyP: 0% | Vel: 0.0/s | Net: +$0.00</span>
+        </div>
+        <div id="hud-cooldown-note" class="hud-cooldown-note">
+          <span class="hud-cooldown-tag">COOLDOWN</span>
+          <span id="hud-cooldown-text"></span>
+        </div>
         <div class="hud-levels">
           <div><span>EMA 50</span><strong id="hud-ema">--</strong></div>
           <div><span>Auto SL</span><strong id="hud-sl" style="color:#ef5350;">--</strong></div>
@@ -899,6 +1006,12 @@
             <label>Auto Take Profit (TP)</label>
             <input type="number" id="risk-tp" step="0.5" min="0.1" value="20.0" />
           </div>
+          <div style="grid-column: span 2; display: flex; align-items: center; gap: 0.45rem; margin-top: 0.15rem;">
+            <input type="checkbox" id="risk-override-sltp" style="accent-color: var(--accent-gold); width: 14px; height: 14px; cursor: pointer;" />
+            <label for="risk-override-sltp" style="font-size: 0.72rem; color: var(--text-main); cursor: pointer; user-select: none;">
+              Override AI SL/TP with Custom Values
+            </label>
+          </div>
           <div style="grid-column: span 2; margin-top: 0.25rem;">
             <button class="btn-primary" onclick="saveRiskConfig()">Apply Auto SL / TP to Live Bot</button>
           </div>
@@ -981,6 +1094,7 @@
           <button id="filter-7d" class="mt5-ctrl-btn" onclick="setLedgerPreset('7d')">Last 7 Days</button>
         </div>
         <input type="date" id="ledger-date-input" class="mt5-date-input" onchange="onLedgerDatePick(this.value)" title="Pick a specific date (YYYY-MM-DD)" />
+        <button id="btn-retrain-feedback" class="mt5-ctrl-btn btn-retrain" onclick="retrainFromLiveTrades()" title="Analyze closed live trades & retrain XGBoost (min 30 closed trades)">Retrain AI from Live Trades</button>
         <button class="mt5-ctrl-btn btn-save" onclick="exportLedgerCsv()" title="Export filtered history as CSV">Save</button>
         <button class="mt5-ctrl-btn btn-clear" onclick="clearLedgerHistory()" title="Clear trade history from PostgreSQL">Clear</button>
         <span style="font-size: 0.76rem; color: var(--text-muted);" id="last-updated">Syncing...</span>
@@ -1009,12 +1123,38 @@
   <div id="multi-ai-modal" class="modal-backdrop" onclick="if (event.target === this) closeMultiAiModal()">
     <div class="modal-card">
       <h4>&#x1F512; Enter Multi-AI Password</h4>
-      <p>Unlock Multi-AI Mode to run up to <strong>3 core AI models + independent SNIPER (4 total)</strong>. Click any model to add it, or double-click an active model to remove it.</p>
+      <p>Unlock Multi-AI Mode to run up to <strong>5 core AI models + independent SNIPER (6 total)</strong>. Click any model to add it, or double-click an active model to remove it.</p>
       <input type="password" id="multi-ai-password" class="modal-input" placeholder="Enter Multi-AI Password" onkeydown="if (event.key === 'Enter') submitMultiAiUnlock(); if (event.key === 'Escape') closeMultiAiModal();" />
       <div id="multi-ai-error" class="modal-error"></div>
       <div class="modal-actions">
         <button class="btn-cancel" onclick="closeMultiAiModal()">Cancel</button>
-        <button class="btn-unlock-confirm" onclick="submitMultiAiUnlock()">Unlock 3x AI</button>
+        <button class="btn-unlock-confirm" onclick="submitMultiAiUnlock()">Unlock 5x AI</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trade Feedback & Retrain Report Modal -->
+  <div id="retrain-modal" class="modal-backdrop" onclick="if (event.target === this) closeRetrainModal()">
+    <div class="modal-card retrain-modal-card">
+      <h4>AI Trade Feedback &amp; Retrain Report</h4>
+      <p id="retrain-summary-msg">Analyzing closed live trades...</p>
+      <div class="retrain-kpi-grid">
+        <div class="bal-box"><label>Closed Trades</label><strong id="rt-closed">0 / 30</strong></div>
+        <div class="bal-box"><label>Overall Win Rate</label><strong id="rt-winrate">0%</strong></div>
+        <div class="bal-box"><label>Avg Spread (Loss / Win)</label><strong id="rt-spread">--</strong></div>
+      </div>
+      <div style="font-size:0.72rem; font-weight:700; color:var(--accent-gold); margin-bottom:0.3rem; text-transform:uppercase;">Per-Mode Performance</div>
+      <table class="retrain-subtable">
+        <thead><tr><th>Mode</th><th>Trades (W/L)</th><th>Win Rate</th><th>Net PnL</th></tr></thead>
+        <tbody id="rt-mode-rows"></tbody>
+      </table>
+      <div style="font-size:0.72rem; font-weight:700; color:#ef5350; margin-bottom:0.3rem; text-transform:uppercase;">Worst Trading Hours (UTC)</div>
+      <table class="retrain-subtable">
+        <thead><tr><th>Hour (UTC)</th><th>Trades (W/L)</th><th>Win Rate</th><th>Net PnL</th></tr></thead>
+        <tbody id="rt-hour-rows"></tbody>
+      </table>
+      <div class="modal-actions">
+        <button class="btn-unlock-confirm" onclick="closeRetrainModal()">Close</button>
       </div>
     </div>
   </div>
@@ -1041,11 +1181,11 @@
     });
 
     const API = "http://localhost:8150";
-    const CORE_MODES = ["NORMAL", "AGGRESSIVE", "NEWS", "ULTIMATE"];
+    const CORE_MODES = ["NORMAL", "AGGRESSIVE", "NEWS", "ULTIMATE", "PULLBACK", "TICK_SCALP"];
     let configInitialized = false;
     let currentActiveModes = ["SNIPER"];
     let isMultiAiUnlocked = false;
-    let maxCoreModelsAllowed = 3;
+    let maxCoreModelsAllowed = 5;
 
     // Live Lines View (lightweight-charts) State
     let activeChartView = "tv";
@@ -1341,7 +1481,7 @@
       if (mode !== "SNIPER") {
         const coreCount = countCoreModes(currentActiveModes);
         if (coreCount >= maxCoreModelsAllowed) {
-          showToast("Maximum 3 core AI models can run at the same time (SNIPER is independent)", "#f59e0b");
+          showToast(`Maximum ${maxCoreModelsAllowed} core AI models can run at the same time (SNIPER is independent)`, "#f59e0b");
           return;
         }
       }
@@ -1401,7 +1541,7 @@
         const data = await res.json();
         if (res.ok && data.unlocked) {
           closeMultiAiModal();
-          showToast("Multi-AI Unlocked (up to 3 core AIs + independent SNIPER) — click to add, double-click to remove", "#10b981");
+          showToast(`Multi-AI Unlocked (up to ${data.max_core_models || 5} core AIs + independent SNIPER) — click to add, double-click to remove`, "#10b981");
           loadData();
         } else {
           errEl.innerText = data.error || "Invalid password";
@@ -1458,6 +1598,67 @@
       if (ledgerStartDate) params.set("start_date", ledgerStartDate);
       if (ledgerEndDate) params.set("end_date", ledgerEndDate);
       return params.toString();
+    }
+
+    function closeRetrainModal() {
+      document.getElementById("retrain-modal").classList.remove("open");
+    }
+
+    async function retrainFromLiveTrades() {
+      const btn = document.getElementById("btn-retrain-feedback");
+      const origText = btn.innerText;
+      btn.disabled = true;
+      btn.innerText = "Retraining...";
+      try {
+        const res = await fetch(`${API}/model/retrain-from-feedback`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.detail || "Retrain request failed", "#f23645");
+          return;
+        }
+        document.getElementById("retrain-summary-msg").innerText = data.message || "";
+        document.getElementById("rt-closed").innerText = `${data.closed_trades ?? 0} / ${data.min_required ?? 30}`;
+        document.getElementById("rt-winrate").innerText = `${Number(data.overall_win_rate_pct || 0).toFixed(1)}%`;
+        const lossSp = data.avg_spread_on_losses != null ? Number(data.avg_spread_on_losses).toFixed(3) : "N/A";
+        const winSp = data.avg_spread_on_wins != null ? Number(data.avg_spread_on_wins).toFixed(3) : "N/A";
+        document.getElementById("rt-spread").innerText = `${lossSp} / ${winSp}`;
+
+        const modeEntries = Object.entries(data.per_mode || {});
+        document.getElementById("rt-mode-rows").innerHTML = modeEntries.length === 0
+          ? `<tr><td colspan="4" style="color:var(--text-muted); text-align:center;">No closed trades recorded yet.</td></tr>`
+          : modeEntries.map(([mode, s]) => `
+              <tr>
+                <td><strong>${mode}</strong></td>
+                <td>${s.total} (${s.wins}W / ${s.losses}L)</td>
+                <td>${Number(s.win_rate_pct).toFixed(1)}%</td>
+                <td style="color:${s.total_profit >= 0 ? '#26a69a' : '#ef5350'};">${s.total_profit >= 0 ? '+' : ''}$${Number(s.total_profit).toFixed(2)}</td>
+              </tr>
+            `).join("");
+
+        const hours = Array.isArray(data.worst_trading_hours) ? data.worst_trading_hours.slice(0, 6) : [];
+        document.getElementById("rt-hour-rows").innerHTML = hours.length === 0
+          ? `<tr><td colspan="4" style="color:var(--text-muted); text-align:center;">No hourly trade data yet.</td></tr>`
+          : hours.map(h => `
+              <tr>
+                <td>${h.hour_label}</td>
+                <td>${h.total} (${h.wins}W / ${h.losses}L)</td>
+                <td>${Number(h.win_rate_pct).toFixed(1)}%</td>
+                <td style="color:${h.total_profit >= 0 ? '#26a69a' : '#ef5350'};">${h.total_profit >= 0 ? '+' : ''}$${Number(h.total_profit).toFixed(2)}</td>
+              </tr>
+            `).join("");
+
+        document.getElementById("retrain-modal").classList.add("open");
+        showToast(
+          data.retrained ? `XGBoost retrained on ${data.closed_trades} live trades!` : (data.message || "Feedback analytics updated"),
+          data.retrained ? "#10b981" : "#f59e0b"
+        );
+        loadData();
+      } catch (e) {
+        showToast("Backend unreachable", "#f23645");
+      } finally {
+        btn.disabled = false;
+        btn.innerText = origText;
+      }
     }
 
     async function exportLedgerCsv() {
@@ -1540,11 +1741,13 @@
     }
 
     async function saveRiskConfig() {
+      const useCustom = document.getElementById("risk-override-sltp").checked;
       const payload = {
         risk_mode: document.getElementById("risk-mode").value,
         lot_size: parseFloat(document.getElementById("risk-lot").value),
         custom_sl_value: parseFloat(document.getElementById("risk-sl").value),
         custom_tp_value: parseFloat(document.getElementById("risk-tp").value),
+        use_custom_sltp: useCustom,
       };
       const res = await fetch(`${API}/risk-config`, {
         method: "POST",
@@ -1553,7 +1756,7 @@
       });
       if (res.ok) {
         const msg = document.getElementById("risk-saved");
-        msg.innerText = "Saved!";
+        msg.innerText = useCustom ? "Custom Override ON!" : "Saved (AI Dynamic SL/TP)";
         setTimeout(() => (msg.innerText = ""), 2500);
         loadData();
       }
@@ -1635,6 +1838,7 @@
           document.getElementById("risk-lot").value = st.lot_size;
           document.getElementById("risk-sl").value = st.custom_sl_value;
           document.getElementById("risk-tp").value = st.custom_tp_value;
+          document.getElementById("risk-override-sltp").checked = Boolean(st.use_custom_sltp);
           configInitialized = true;
         }
 
@@ -1662,7 +1866,7 @@
 
         // Sync Multi-AI & Active Modes State (3 Core AIs + Independent SNIPER = up to 4 total)
         isMultiAiUnlocked = Boolean(data.multi_ai_unlocked ?? st.multi_ai_unlocked);
-        maxCoreModelsAllowed = Number(data.max_core_models ?? st.max_core_models ?? 3);
+        maxCoreModelsAllowed = Number(data.max_core_models ?? st.max_core_models ?? 5);
         const rawActive = Array.isArray(data.active_modes)
           ? data.active_modes
           : (Array.isArray(st.active_modes) ? st.active_modes : []);
@@ -1671,11 +1875,13 @@
         const sniperActive = currentActiveModes.includes("SNIPER");
 
         const modeConfigs = {
-          NORMAL:     { btnId: "btn-mode-normal",     btnCls: "active-normal",     label: "NORMAL",     hudCls: "hud-mode-normal",     border: "#2962ff", pillText: "NORMAL ACTIVE",   pillCls: "status-active",   minTarget: 1 },
-          AGGRESSIVE: { btnId: "btn-mode-aggressive", btnCls: "active-aggressive", label: "AGGRESSIVE", hudCls: "hud-mode-aggressive", border: "#f59e0b", pillText: "SCALP ACTIVE",    pillCls: "status-scalp",    minTarget: 1 },
-          SNIPER:     { btnId: "btn-mode-sniper",     btnCls: "active-sniper",     label: "SNIPER",     hudCls: "hud-mode-sniper",     border: "#8b5cf6", pillText: "SNIPER ACTIVE",   pillCls: "status-sniper",   minTarget: 3 },
-          NEWS:       { btnId: "btn-mode-news",       btnCls: "active-news",       label: "NEWS",       hudCls: "hud-mode-news",       border: "#ef4444", pillText: "NEWS ACTIVE",     pillCls: "status-news",     minTarget: 2 },
-          ULTIMATE:   { btnId: "btn-mode-ultimate",   btnCls: "active-ultimate",   label: "ULTIMATE",   hudCls: "hud-mode-ultimate",   border: "#10b981", pillText: "ULTIMATE ACTIVE", pillCls: "status-ultimate", minTarget: 1 },
+          NORMAL:     { btnId: "btn-mode-normal",     btnCls: "active-normal",     label: "NORMAL",     hudCls: "hud-mode-normal",     border: "#2962ff", pillText: "NORMAL ACTIVE",     pillCls: "status-active",     minTarget: 1 },
+          AGGRESSIVE: { btnId: "btn-mode-aggressive", btnCls: "active-aggressive", label: "AGGRESSIVE", hudCls: "hud-mode-aggressive", border: "#f59e0b", pillText: "SCALP ACTIVE",      pillCls: "status-scalp",      minTarget: 1 },
+          SNIPER:     { btnId: "btn-mode-sniper",     btnCls: "active-sniper",     label: "SNIPER",     hudCls: "hud-mode-sniper",     border: "#8b5cf6", pillText: "SNIPER ACTIVE",     pillCls: "status-sniper",     minTarget: 1 },
+          NEWS:       { btnId: "btn-mode-news",       btnCls: "active-news",       label: "NEWS",       hudCls: "hud-mode-news",       border: "#ef4444", pillText: "NEWS ACTIVE",       pillCls: "status-news",       minTarget: 2 },
+          ULTIMATE:   { btnId: "btn-mode-ultimate",   btnCls: "active-ultimate",   label: "ULTIMATE",   hudCls: "hud-mode-ultimate",   border: "#10b981", pillText: "ULTIMATE ACTIVE",   pillCls: "status-ultimate",   minTarget: 1 },
+          PULLBACK:   { btnId: "btn-mode-pullback",   btnCls: "active-pullback",   label: "PULLBACK",   hudCls: "hud-mode-pullback",   border: "#6366f1", pillText: "PULLBACK ACTIVE",   pillCls: "status-pullback",   minTarget: 1 },
+          TICK_SCALP: { btnId: "btn-mode-tick_scalp", btnCls: "active-tick_scalp", label: "TICK SCALP", hudCls: "hud-mode-tick_scalp", border: "#ec4899", pillText: "TICK SCALP ACTIVE", pillCls: "status-tick_scalp", minTarget: 1 },
         };
 
         // Highlight ALL currently active AI models
@@ -1695,12 +1901,12 @@
           multiBtn.className = "multi-ai-btn unlocked";
           multiBtn.innerHTML = `&#x1F513; ${multiLabelText}`;
           multiBtn.title = "Click to lock back to 1-AI mode";
-          switcherEl.title = "Multi-AI Unlocked: Click to add (up to 3 core + independent SNIPER), Double-click to remove";
+          switcherEl.title = `Multi-AI Unlocked: Click to add (up to ${maxCoreModelsAllowed} core + independent SNIPER), Double-click to remove`;
         } else {
           multiBtn.className = "multi-ai-btn";
-          multiBtn.innerHTML = `&#x1F512; UNLOCK 3x AI`;
-          multiBtn.title = "Unlock Multi-AI Mode to run up to 3 core AIs + independent SNIPER (4 total)";
-          switcherEl.title = "Single-click to switch AI mode (Unlock Multi-AI for up to 3 core + independent SNIPER)";
+          multiBtn.innerHTML = `&#x1F512; UNLOCK ${maxCoreModelsAllowed}x AI`;
+          multiBtn.title = `Unlock Multi-AI Mode to run up to ${maxCoreModelsAllowed} core AIs + independent SNIPER (${maxCoreModelsAllowed + 1} total)`;
+          switcherEl.title = `Single-click to switch AI mode (Unlock Multi-AI for up to ${maxCoreModelsAllowed} core + independent SNIPER)`;
         }
 
         // Update HUD Active Mode Badges & Header Status Pill
@@ -1729,6 +1935,37 @@
             ? `MULTI-AI (${coreCount}/${maxCoreModelsAllowed} + SNIPER)`
             : `MULTI-AI (${coreCount}/${maxCoreModelsAllowed})`;
           statusEl.className = "status-pill status-multi";
+        }
+
+        // Update TICK_SCALP Live Tick-Footprint Telemetry Strip in HUD
+        const tickTel = data.tick_telemetry || st.tick_telemetry || {};
+        const tickStrip = document.getElementById("hud-tick-strip");
+        const tickText = document.getElementById("hud-tick-text");
+        const tickVel = Number(tickTel.tick_velocity || 0);
+        const buyP = Math.round(Number(tickTel.buy_pressure_ratio || 0) * 100);
+        const sellP = Math.round(Number(tickTel.sell_pressure_ratio || 0) * 100);
+        const tickNet = Number(tickTel.tick_net_move || 0);
+        const showTickStrip = currentActiveModes.includes("TICK_SCALP") || tickVel > 0;
+        if (tickStrip && tickText) {
+          tickStrip.classList.toggle("visible", showTickStrip);
+          const netSign = tickNet >= 0 ? "+" : "-";
+          const pressureLabel = sellP > buyP ? `SellP: ${sellP}%` : `BuyP: ${buyP}%`;
+          tickText.innerText = `${pressureLabel} | Vel: ${tickVel.toFixed(1)}/s | Net: ${netSign}$${Math.abs(tickNet).toFixed(2)}`;
+        }
+
+        // Update Loss Cooldown Note in Live Signal HUD
+        const cooldowns = data.mode_cooldowns || st.mode_cooldowns || {};
+        const cdEntries = Object.values(cooldowns);
+        const cdNoteEl = document.getElementById("hud-cooldown-note");
+        const cdTextEl = document.getElementById("hud-cooldown-text");
+        if (cdNoteEl && cdTextEl) {
+          if (cdEntries.length > 0) {
+            cdTextEl.innerText = cdEntries.map(c => c.reason || `${c.mode} paused (${c.remaining_text})`).join(" | ");
+            cdNoteEl.classList.add("visible");
+          } else {
+            cdTextEl.innerText = "";
+            cdNoteEl.classList.remove("visible");
+          }
         }
 
         // Sync Live Lines View positions & live candles

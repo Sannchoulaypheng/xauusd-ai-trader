@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import os
 import random
 from collections import deque
@@ -14,7 +15,7 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import create_engine, Column, Integer, Float, String, DateTime
+from sqlalchemy import BigInteger, create_engine, Column, Integer, Float, String, DateTime
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 DATABASE_URL = (
@@ -22,22 +23,30 @@ DATABASE_URL = (
     f"@db:5432/{os.getenv('POSTGRES_DB')}"
 )
 API_KEY = os.getenv("API_SECRET_KEY")
+MT5_SYMBOL = os.getenv("MT5_SYMBOL", "XAUUSDc")
 MULTI_AI_PASSWORD = os.getenv("MULTI_AI_PASSWORD", "laypheng123")
-MAX_CORE_AI_MODELS = 3
+MAX_CORE_AI_MODELS = 5
 MAX_MULTI_AI_MODELS = MAX_CORE_AI_MODELS
 MODEL_PATH = "/app/gold_xgb_model.pkl"
 ENSEMBLE_PATH = "/app/gold_ensemble_models.pkl"
+FEEDBACK_CACHE_PATH = "/app/feedback_features_cache.json"
+LOSS_COOLDOWN_STREAK = 3
+LOSS_COOLDOWN_WINDOW_MINUTES = 60
+LOSS_COOLDOWN_PAUSE_MINUTES = 15
+MIN_RETRAIN_CLOSED_TRADES = 30
 
-VALID_AI_MODES = ("NORMAL", "AGGRESSIVE", "SNIPER", "NEWS", "ULTIMATE", "OFF")
-ACTIVE_AI_MODES = ("NORMAL", "AGGRESSIVE", "SNIPER", "NEWS", "ULTIMATE")
-CORE_AI_MODES = ("NORMAL", "AGGRESSIVE", "NEWS", "ULTIMATE")
+VALID_AI_MODES = ("NORMAL", "AGGRESSIVE", "SNIPER", "NEWS", "ULTIMATE", "PULLBACK", "TICK_SCALP", "OFF")
+ACTIVE_AI_MODES = ("NORMAL", "AGGRESSIVE", "SNIPER", "NEWS", "ULTIMATE", "PULLBACK", "TICK_SCALP")
+CORE_AI_MODES = ("NORMAL", "AGGRESSIVE", "NEWS", "ULTIMATE", "PULLBACK", "TICK_SCALP")
 SOLO_AI_MODE = "SNIPER"
 MODE_MIN_POSITIONS = {
     "NORMAL": 1,
     "AGGRESSIVE": 1,
-    "SNIPER": 3,
+    "SNIPER": 1,
     "NEWS": 2,
     "ULTIMATE": 1,
+    "PULLBACK": 1,
+    "TICK_SCALP": 1,
     "OFF": 0,
 }
 
@@ -48,13 +57,35 @@ Base = declarative_base()
 class TradeLog(Base):
     __tablename__ = "trade_logs"
     id = Column(Integer, primary_key=True, index=True)
-    symbol = Column(String, default="XAUUSD")
+    symbol = Column(String, default=MT5_SYMBOL)
     action = Column(String)
     price = Column(Float)
     sl = Column(Float)
     tp = Column(Float)
     confidence = Column(Float)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+class TradeFeedback(Base):
+    __tablename__ = "trade_feedback"
+    ticket = Column(BigInteger, primary_key=True, index=True)
+    symbol = Column(String, default=MT5_SYMBOL)
+    mode = Column(String, index=True)
+    direction = Column(String)
+    entry_price = Column(Float)
+    exit_price = Column(Float, nullable=True)
+    profit = Column(Float, nullable=True)
+    outcome = Column(Integer, nullable=True)  # 1 = win, 0 = loss, NULL = open
+    spread = Column(Float, nullable=True)
+    m15_rsi = Column(Float, nullable=True)
+    m15_atr = Column(Float, nullable=True)
+    m5_atr = Column(Float, nullable=True)
+    buy_pressure_ratio = Column(Float, nullable=True)
+    sell_pressure_ratio = Column(Float, nullable=True)
+    tick_velocity = Column(Float, nullable=True)
+    xgb_prob = Column(Float, nullable=True)
+    hour_of_day = Column(Integer, nullable=True)
+    opened_at = Column(DateTime, default=datetime.utcnow)
+    closed_at = Column(DateTime, nullable=True)
 
 Base.metadata.create_all(bind=engine)
 
@@ -75,6 +106,8 @@ pending_manual_orders: List[dict] = []
 last_active_ai_mode: str = "SNIPER"
 last_active_modes: List[str] = ["SNIPER"]
 last_signal_by_mode: Dict[str, str] = {m: "HOLD" for m in ACTIVE_AI_MODES}
+feedback_feature_cache: Dict[str, dict] = {}
+latest_live_features: dict = {}
 
 # Volatility baselines for NEWS mode breakout detection
 recent_atr_window = deque(maxlen=60)
@@ -83,6 +116,7 @@ hist_atr_baseline: Optional[float] = None
 hist_macd_baseline: Optional[float] = None
 
 bot_state = {
+    "symbol": MT5_SYMBOL,
     "kill_switch": False,
     "ai_mode": "SNIPER",
     "active_modes": ["SNIPER"],
@@ -96,7 +130,15 @@ bot_state = {
     "open_positions_count": 0,
     "open_positions": [],
     "orders_to_open": 0,
+    "mode_cooldowns": {},
+    "tick_telemetry": {
+        "tick_velocity": 0.0,
+        "buy_pressure_ratio": 0.0,
+        "sell_pressure_ratio": 0.0,
+        "tick_net_move": 0.0,
+    },
     "custom_risk_configured": False,
+    "use_custom_sltp": False,
     "latest_bid": 0.0,
     "latest_price": 0.0,
     "ema50": 0.0,
@@ -162,7 +204,7 @@ FEATURE_COLS = [
     "feat_momentum",
 ]
 
-def train_all_models(bars: Optional[List[dict]] = None):
+def _build_historical_training_data(bars: Optional[List[dict]] = None):
     global hist_atr_baseline, hist_macd_baseline
     if bars and len(bars) >= 150:
         df = pd.DataFrame(bars)
@@ -190,9 +232,11 @@ def train_all_models(bars: Optional[List[dict]] = None):
     target = np.where(fwd_ret > 0.35, 2, np.where(fwd_ret < -0.35, 0, 1))
 
     valid = feat_df.iloc[50:-3].copy()
-    X_train = valid[FEATURE_COLS]
+    X_train = valid[FEATURE_COLS].reset_index(drop=True)
     y_train = target[50:-3]
+    return X_train, y_train
 
+def _fit_and_save_models(X_train: pd.DataFrame, y_train: np.ndarray, sample_weight: Optional[np.ndarray] = None):
     xgb = XGBClassifier(
         n_estimators=120,
         max_depth=4,
@@ -204,7 +248,7 @@ def train_all_models(bars: Optional[List[dict]] = None):
         eval_metric="mlogloss",
         random_state=42,
     )
-    xgb.fit(X_train, y_train)
+    xgb.fit(X_train, y_train, sample_weight=sample_weight)
 
     rf = RandomForestClassifier(
         n_estimators=120,
@@ -213,7 +257,7 @@ def train_all_models(bars: Optional[List[dict]] = None):
         random_state=42,
         n_jobs=-1,
     )
-    rf.fit(X_train, y_train)
+    rf.fit(X_train, y_train, sample_weight=sample_weight)
 
     et = ExtraTreesClassifier(
         n_estimators=120,
@@ -222,16 +266,40 @@ def train_all_models(bars: Optional[List[dict]] = None):
         random_state=42,
         n_jobs=-1,
     )
-    et.fit(X_train, y_train)
+    et.fit(X_train, y_train, sample_weight=sample_weight)
 
     joblib.dump(xgb, MODEL_PATH)
     joblib.dump({"rf": rf, "et": et}, ENSEMBLE_PATH)
-    bot_state["model_status"] = f"Ensemble (XGB+RF+ET) Trained ({len(valid)} bars)"
     return xgb, rf, et
+
+def train_all_models(bars: Optional[List[dict]] = None):
+    X_train, y_train = _build_historical_training_data(bars)
+    xgb, rf, et = _fit_and_save_models(X_train, y_train)
+    bot_state["model_status"] = f"Ensemble (XGB+RF+ET) Trained ({len(X_train)} bars)"
+    return xgb, rf, et
+
+def _load_feedback_cache():
+    global feedback_feature_cache
+    if os.path.exists(FEEDBACK_CACHE_PATH):
+        try:
+            with open(FEEDBACK_CACHE_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    feedback_feature_cache = data
+        except Exception as e:
+            print(f"[FEEDBACK] Cache load warning: {e}")
+
+def _save_feedback_cache():
+    try:
+        with open(FEEDBACK_CACHE_PATH, "w", encoding="utf-8") as f:
+            json.dump(feedback_feature_cache, f)
+    except Exception as e:
+        print(f"[FEEDBACK] Cache save warning: {e}")
 
 @app.on_event("startup")
 def startup_event():
     global ml_model, rf_model, et_model
+    _load_feedback_cache()
     if os.path.exists(MODEL_PATH) and os.path.exists(ENSEMBLE_PATH):
         ml_model = joblib.load(MODEL_PATH)
         ens = joblib.load(ENSEMBLE_PATH)
@@ -240,17 +308,27 @@ def startup_event():
         bot_state["model_status"] = "Ensemble (XGB+RF+ET) Loaded"
     else:
         ml_model, rf_model, et_model = train_all_models()
+    try:
+        _refresh_mode_cooldowns()
+    except Exception as e:
+        print(f"[COOLDOWN] Startup refresh warning: {e}")
 
 # --- Schemas ---
 class CandlePayload(BaseModel):
+    symbol: Optional[str] = None
     bid: float
     ask: float
     ema20: Optional[float] = None
     ema50: float
     atr: float
+    m5_atr: Optional[float] = None
     rsi: Optional[float] = 50.0
     macd_hist: Optional[float] = 0.0
     momentum: Optional[float] = 0.0
+    tick_velocity: Optional[float] = 0.0
+    buy_pressure_ratio: Optional[float] = 0.0
+    sell_pressure_ratio: Optional[float] = 0.0
+    tick_net_move: Optional[float] = 0.0
     balance: Optional[float] = None
     equity: Optional[float] = None
     margin: Optional[float] = None
@@ -277,6 +355,17 @@ class RiskConfig(BaseModel):
     custom_sl_value: float
     custom_tp_value: float
     lot_size: float
+    use_custom_sltp: Optional[bool] = None
+
+MODE_DEFAULT_SLTP = {
+    "NORMAL":     ("ATR", 1.2, 2.2),
+    "AGGRESSIVE": ("ATR", 0.9, 1.6),
+    "SNIPER":     ("FIXED_USD", 4.00, 6.00),
+    "NEWS":       ("ATR", 1.5, 3.2),
+    "ULTIMATE":   ("ATR", 1.3, 2.6),
+    "PULLBACK":   ("ATR", 1.2, 2.4),
+    "TICK_SCALP": ("FIXED_USD", 2.80, 2.00),
+}
 
 class ManualOrderRequest(BaseModel):
     action: str
@@ -291,6 +380,34 @@ class BacktestRequest(BaseModel):
     tp_points: float = 20.0
     bars: int = 300
     ema_period: int = 50
+
+class FeedbackOpenRequest(BaseModel):
+    ticket: int
+    symbol: Optional[str] = None
+    mode: str
+    direction: str
+    entry_price: float
+    spread: Optional[float] = None
+    m15_rsi: Optional[float] = None
+    m15_atr: Optional[float] = None
+    m5_atr: Optional[float] = None
+    buy_pressure_ratio: Optional[float] = None
+    sell_pressure_ratio: Optional[float] = None
+    tick_velocity: Optional[float] = None
+    xgb_prob: Optional[float] = None
+    hour_of_day: Optional[int] = None
+    opened_at: Optional[str] = None
+    # Optional extra snapshot fields for exact XGBoost feature alignment
+    ema20: Optional[float] = None
+    ema50: Optional[float] = None
+    macd_hist: Optional[float] = None
+    momentum: Optional[float] = None
+
+class FeedbackCloseRequest(BaseModel):
+    ticket: int
+    exit_price: float
+    profit: float
+    closed_at: Optional[str] = None
 
 def compute_sl_tp(
     action: str,
@@ -318,11 +435,15 @@ def mode_activation_reason(mode: str) -> str:
     if mode == "AGGRESSIVE":
         return "[AGGRESSIVE] Scalping Momentum AI Active"
     if mode == "SNIPER":
-        return "[SNIPER] Precision Reversal AI Active (min 3 pos per setup)"
+        return "[SNIPER] Precision Reversal AI Active (1 pos | SL $4.00 / TP $6.00 | BE @ +$2.00)"
     if mode == "NEWS":
         return "[NEWS] Volatility Breakout AI Active (min 2 pos per setup)"
     if mode == "ULTIMATE":
         return "[ULTIMATE] Multi-Model Ensemble Active (XGB + RF + ET + Trend)"
+    if mode == "PULLBACK":
+        return "[PULLBACK] EMA20/EMA50 Trend Pullback AI Active"
+    if mode == "TICK_SCALP":
+        return "[TICK_SCALP] Breathing-Room Tick-Footprint & Fast-Cut AI Active (SL $2.80 / Fast-Cut $2.00)"
     return "All AI Strategies Kill-Switched (OFF)"
 
 def _max_models_limit() -> int:
@@ -477,11 +598,103 @@ def _apply_log_date_filters(query, start_date: Optional[str], end_date: Optional
         query = query.filter(TradeLog.created_at < (end_dt + timedelta(days=1)))
     return query
 
+def _parse_iso_datetime(ts_str: Optional[str]) -> datetime:
+    if not ts_str:
+        return datetime.utcnow()
+    raw = str(ts_str).strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1]
+    try:
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is not None:
+            dt = dt.replace(tzinfo=None)
+        return dt
+    except ValueError:
+        return datetime.utcnow()
+
+def _refresh_mode_cooldowns(db=None) -> Dict[str, dict]:
+    """Check trade_feedback for any AI mode with >=3 consecutive losses in the last hour.
+    Pauses only that specific mode for 15 minutes from its latest loss."""
+    owns_session = db is None
+    session = db or SessionLocal()
+    now = datetime.utcnow()
+    window_start = now - timedelta(minutes=LOSS_COOLDOWN_WINDOW_MINUTES)
+    active_cooldowns: Dict[str, dict] = {}
+    try:
+        recent_closed = (
+            session.query(TradeFeedback)
+            .filter(TradeFeedback.outcome.isnot(None))
+            .filter(TradeFeedback.closed_at.isnot(None))
+            .filter(TradeFeedback.closed_at >= window_start)
+            .order_by(TradeFeedback.closed_at.desc(), TradeFeedback.ticket.desc())
+            .all()
+        )
+        by_mode: Dict[str, List[TradeFeedback]] = {}
+        for row in recent_closed:
+            m = str(row.mode or "").strip().upper()
+            if m in ACTIVE_AI_MODES:
+                by_mode.setdefault(m, []).append(row)
+
+        for mode_name, rows in by_mode.items():
+            streak = 0
+            for r in rows:
+                if r.outcome == 0:
+                    streak += 1
+                else:
+                    break
+            if streak >= LOSS_COOLDOWN_STREAK:
+                latest_loss_at = rows[0].closed_at
+                cooldown_until = latest_loss_at + timedelta(minutes=LOSS_COOLDOWN_PAUSE_MINUTES)
+                if now < cooldown_until:
+                    rem_sec = max(1, int((cooldown_until - now).total_seconds()))
+                    mins, secs = divmod(rem_sec, 60)
+                    rem_text = f"{mins}m {secs:02d}s"
+                    active_cooldowns[mode_name] = {
+                        "mode": mode_name,
+                        "until": cooldown_until.isoformat() + "Z",
+                        "remaining_seconds": rem_sec,
+                        "remaining_text": rem_text,
+                        "consecutive_losses": streak,
+                        "reason": f"{mode_name} paused {rem_text} ({streak} consecutive losses in 1h)",
+                    }
+    finally:
+        if owns_session:
+            session.close()
+
+    bot_state["mode_cooldowns"] = active_cooldowns
+    return active_cooldowns
+
+def _extract_feedback_features(row: TradeFeedback) -> dict:
+    """Build FEATURE_COLS vector for a closed TradeFeedback row.
+    Uses cached exact entry features when present, with deterministic fallback from DB columns."""
+    cached = feedback_feature_cache.get(str(row.ticket))
+    if isinstance(cached, dict) and all(k in cached for k in FEATURE_COLS):
+        return {k: float(cached[k]) for k in FEATURE_COLS}
+
+    rsi_norm = float(row.m15_rsi if row.m15_rsi is not None else 50.0) / 100.0
+    m15_atr = float(row.m15_atr) if (row.m15_atr and row.m15_atr > 0) else 1.0
+    m5_atr = float(row.m5_atr) if (row.m5_atr and row.m5_atr > 0) else (m15_atr * 0.5)
+    buy_p = float(row.buy_pressure_ratio or 0.0)
+    sell_p = float(row.sell_pressure_ratio or 0.0)
+    pressure_imbalance = buy_p - sell_p
+    dir_sign = 1.0 if str(row.direction or "").upper() == "BUY" else -1.0
+    prob_edge = (float(row.xgb_prob if row.xgb_prob is not None else 0.5) - 0.5) * 2.0 * dir_sign
+    vol_ratio = min(max(m5_atr / m15_atr, 0.1), 3.0)
+
+    return {
+        "feat_ema_spread": round(prob_edge * 0.8, 4),
+        "feat_price_ema50": round((rsi_norm - 0.5) * 2.0 * vol_ratio, 4),
+        "feat_rsi": round(rsi_norm, 4),
+        "feat_macd": round(pressure_imbalance * 0.6 + prob_edge * 0.2, 4),
+        "feat_momentum": round(pressure_imbalance * vol_ratio, 4),
+    }
+
 # --- Endpoints ---
 @app.get("/health")
 def health():
     return {
         "status": "ok",
+        "symbol": bot_state["symbol"],
         "kill_switch": bot_state["kill_switch"],
         "ai_mode": bot_state["ai_mode"],
         "active_modes": bot_state["active_modes"],
@@ -492,6 +705,7 @@ def health():
         "max_models": _max_models_limit(),
         "target_entry_count": bot_state["min_positions_target"],
         "open_positions_count": len(bot_state["open_positions"]),
+        "mode_cooldowns": bot_state["mode_cooldowns"],
         "model": bot_state["model_status"],
     }
 
@@ -577,7 +791,7 @@ def set_ai_modes(req: AiModesRequest):
         if len(core_modes) > MAX_CORE_AI_MODELS:
             raise HTTPException(
                 status_code=400,
-                detail="Maximum 3 core AI models can run at the same time (SNIPER is independent)",
+                detail=f"Maximum {MAX_CORE_AI_MODELS} core AI models can run at the same time (SNIPER is independent)",
             )
     else:
         if len(cleaned) > 1:
@@ -678,8 +892,10 @@ def update_risk_config(cfg: RiskConfig):
     bot_state["custom_sl_value"] = round(cfg.custom_sl_value, 2)
     bot_state["custom_tp_value"] = round(cfg.custom_tp_value, 2)
     bot_state["lot_size"] = round(cfg.lot_size, 2)
-    bot_state["custom_risk_configured"] = True
-    return {"status": "updated", "config": cfg}
+    use_custom = True if cfg.use_custom_sltp is None else bool(cfg.use_custom_sltp)
+    bot_state["use_custom_sltp"] = use_custom
+    bot_state["custom_risk_configured"] = use_custom
+    return {"status": "updated", "use_custom_sltp": use_custom, "config": cfg}
 
 @app.post("/sync-history")
 def sync_history(payload: HistorySyncPayload, x_api_key: str = Header(None)):
@@ -720,6 +936,7 @@ def _evaluate_single_mode(
     orders_to_open = 0
     sl_override = None
     tp_override = None
+    risk_mode_override = None
     reason = f"[{mode}] Scanning market..."
 
     if mode == "AGGRESSIVE":
@@ -752,13 +969,6 @@ def _evaluate_single_mode(
         if action in ("BUY", "SELL") and mode_open_count == 0:
             orders_to_open = 1
 
-        # Tighter default scalping SL/TP when user hasn't customized risk settings
-        if not bot_state["custom_risk_configured"]:
-            if bot_state["risk_mode"] == "ATR":
-                sl_override, tp_override = 0.8, 1.4
-            else:
-                sl_override, tp_override = 4.0, 7.0
-
     elif mode == "SNIPER":
         reason = "[SNIPER] Stalking stretched mean-reversion spike..."
         lower_band = round(payload.ema50 - (1.2 * safe_atr), 2)
@@ -774,10 +984,7 @@ def _evaluate_single_mode(
             if rsi_val <= 32.0 and payload.ask < lower_band and buy_ml_ok:
                 action = "BUY"
                 confidence = round(max(prob_buy, 0.72 if extreme_oversold else 0.55), 2)
-                if mode_open_count < 3:
-                    orders_to_open = 3 - mode_open_count
-                elif mode_open_count < bot_state["sniper_max_positions"] and action != prev_signal:
-                    orders_to_open = 1
+                orders_to_open = max(0, 1 - mode_open_count)
                 trigger_tag = "RSI<=26 Override" if (extreme_oversold and prob_buy < 0.30) else f"ML {int(prob_buy*100)}%"
                 reason = (
                     f"[SNIPER] Solo Oversold BUY ({trigger_tag}) | "
@@ -786,10 +993,7 @@ def _evaluate_single_mode(
             elif rsi_val >= 68.0 and payload.bid > upper_band and sell_ml_ok:
                 action = "SELL"
                 confidence = round(max(prob_sell, 0.72 if extreme_overbought else 0.55), 2)
-                if mode_open_count < 3:
-                    orders_to_open = 3 - mode_open_count
-                elif mode_open_count < bot_state["sniper_max_positions"] and action != prev_signal:
-                    orders_to_open = 1
+                orders_to_open = max(0, 1 - mode_open_count)
                 trigger_tag = "RSI>=74 Override" if (extreme_overbought and prob_sell < 0.30) else f"ML {int(prob_sell*100)}%"
                 reason = (
                     f"[SNIPER] Solo Overbought SELL ({trigger_tag}) | "
@@ -925,6 +1129,83 @@ def _evaluate_single_mode(
                     f"(XGB:{xgb_vote} RF:{rf_vote} Trend:{rule_vote}) | Avg B:{int(avg_buy*100)}% S:{int(avg_sell*100)}%"
                 )
 
+    elif mode == "PULLBACK":
+        reason = "[PULLBACK] Scanning EMA20/EMA50 trend pullback..."
+        if spread >= 0.55:
+            reason = f"[PULLBACK] Spread guard active ({spread} >= 0.55)"
+        elif ml_model is not None:
+            near_ema20_buy = abs(payload.ask - ema20) <= (0.45 * safe_atr)
+            near_ema20_sell = abs(payload.bid - ema20) <= (0.45 * safe_atr)
+            uptrend = ema20 > payload.ema50
+            downtrend = ema20 < payload.ema50
+
+            if uptrend and near_ema20_buy and 38.0 <= rsi_val <= 58.0 and prob_buy >= 0.46:
+                action = "BUY"
+                confidence = round(prob_buy, 2)
+                if mode_open_count == 0:
+                    orders_to_open = 1
+                reason = (
+                    f"[PULLBACK] Uptrend EMA20 Dip BUY ({int(prob_buy*100)}%) | "
+                    f"RSI {bot_state['rsi']} | EMA20 {ema20:.2f} > EMA50 {payload.ema50:.2f}"
+                )
+            elif downtrend and near_ema20_sell and 42.0 <= rsi_val <= 62.0 and prob_sell >= 0.46:
+                action = "SELL"
+                confidence = round(prob_sell, 2)
+                if mode_open_count == 0:
+                    orders_to_open = 1
+                reason = (
+                    f"[PULLBACK] Downtrend EMA20 Bounce SELL ({int(prob_sell*100)}%) | "
+                    f"RSI {bot_state['rsi']} | EMA20 {ema20:.2f} < EMA50 {payload.ema50:.2f}"
+                )
+            else:
+                confidence = round(max(prob_buy, prob_sell, prob_hold), 2)
+                trend_lbl = "UP" if uptrend else ("DOWN" if downtrend else "FLAT")
+                reason = (
+                    f"[PULLBACK] Waiting (Trend:{trend_lbl} | RSI:{bot_state['rsi']} | "
+                    f"B:{int(prob_buy*100)}% S:{int(prob_sell*100)}%)"
+                )
+
+    elif mode == "TICK_SCALP":
+        tick_vel = float(payload.tick_velocity or 0.0)
+        buy_p = float(payload.buy_pressure_ratio or 0.0)
+        sell_p = float(payload.sell_pressure_ratio or 0.0)
+        tick_net = float(payload.tick_net_move or 0.0)
+
+        if spread > 0.55:
+            reason = (
+                f"[TICK_SCALP] Spread guard active ({spread:.2f} > 0.55) | "
+                f"BuyP:{int(buy_p*100)}% Vel:{tick_vel:.1f}/s Net:{tick_net:+.2f}"
+            )
+        else:
+            vel_active = tick_vel >= 0.20
+            buy_ml_ok = (ml_model is None) or (prob_buy >= 0.40)
+            sell_ml_ok = (ml_model is None) or (prob_sell >= 0.40)
+
+            if buy_p >= 0.65 and tick_net >= 0.60 and vel_active and buy_ml_ok:
+                action = "BUY"
+                confidence = round(max(prob_buy, buy_p), 2)
+                if mode_open_count == 0:
+                    orders_to_open = 1
+                reason = (
+                    f"[TICK_SCALP] Bullish Footprint BUY | "
+                    f"BuyP:{int(buy_p*100)}% Vel:{tick_vel:.1f}/s Net:{tick_net:+.2f} | ML:{int(prob_buy*100)}%"
+                )
+            elif sell_p >= 0.65 and tick_net <= -0.60 and vel_active and sell_ml_ok:
+                action = "SELL"
+                confidence = round(max(prob_sell, sell_p), 2)
+                if mode_open_count == 0:
+                    orders_to_open = 1
+                reason = (
+                    f"[TICK_SCALP] Bearish Footprint SELL | "
+                    f"SellP:{int(sell_p*100)}% Vel:{tick_vel:.1f}/s Net:{tick_net:+.2f} | ML:{int(prob_sell*100)}%"
+                )
+            else:
+                confidence = round(max(prob_buy, prob_sell, prob_hold), 2)
+                reason = (
+                    f"[TICK_SCALP] Standby | BuyP:{int(buy_p*100)}% SellP:{int(sell_p*100)}% "
+                    f"Vel:{tick_vel:.1f}/s Net:{tick_net:+.2f}"
+                )
+
     else:
         # NORMAL conservative XGBoost + EMA50 + RSI strategy
         reason = "[NORMAL] Market ranging — XGBoost waiting for breakout"
@@ -948,7 +1229,24 @@ def _evaluate_single_mode(
                 reason = f"[NORMAL] Hold (Buy:{int(prob_buy*100)}% Sell:{int(prob_sell*100)}% RSI:{bot_state['rsi']})"
 
     entry_price = payload.ask if action == "BUY" else (payload.bid if action == "SELL" else 0.0)
-    sl, tp = compute_sl_tp(action, entry_price, payload.atr, sl_val=sl_override, tp_val=tp_override)
+    if bot_state.get("use_custom_sltp", False):
+        # User explicitly enabled custom SL/TP override
+        sl, tp = compute_sl_tp(action, entry_price, safe_atr)
+    else:
+        # Use each AI mode's own dynamic SL/TP profile (never forced to fixed 10/20)
+        def_risk_mode, def_sl, def_tp = MODE_DEFAULT_SLTP.get(mode, ("ATR", 1.2, 2.2))
+        sl, tp = compute_sl_tp(
+            action,
+            entry_price,
+            safe_atr,
+            sl_val=def_sl if sl_override is None else sl_override,
+            tp_val=def_tp if tp_override is None else tp_override,
+            risk_mode=def_risk_mode if risk_mode_override is None else risk_mode_override,
+        )
+
+    exact_comment_modes = {"SNIPER", "TICK_SCALP", "PULLBACK"}
+    order_comment = mode if mode in exact_comment_modes else f"[{mode}]"
+    action_xgb_prob = prob_buy if action == "BUY" else (prob_sell if action == "SELL" else prob_hold)
 
     return {
         "mode": mode,
@@ -958,8 +1256,9 @@ def _evaluate_single_mode(
         "sl": sl,
         "tp": tp,
         "confidence": confidence,
+        "xgb_prob": round(float(action_xgb_prob), 4),
         "lot_size": bot_state["lot_size"],
-        "comment": "SNIPER" if mode == "SNIPER" else f"[{mode}]",
+        "comment": order_comment,
         "signal_reason": reason,
     }
 
@@ -994,12 +1293,19 @@ def evaluate_market(payload: CandlePayload, x_api_key: str = Header(None)):
 
     positions_by_mode = payload.open_positions_by_mode if payload.open_positions_by_mode is not None else derived_by_mode
 
+    bot_state["symbol"] = payload.symbol or bot_state.get("symbol") or MT5_SYMBOL
     bot_state["open_positions_count"] = open_pos_count
     bot_state["latest_bid"] = payload.bid
     bot_state["latest_price"] = payload.ask
     bot_state["ema50"] = round(payload.ema50, 2)
     bot_state["atr"] = round(payload.atr, 2)
     bot_state["rsi"] = round(payload.rsi or 50.0, 1)
+    bot_state["tick_telemetry"] = {
+        "tick_velocity": round(float(payload.tick_velocity or 0.0), 2),
+        "buy_pressure_ratio": round(float(payload.buy_pressure_ratio or 0.0), 3),
+        "sell_pressure_ratio": round(float(payload.sell_pressure_ratio or 0.0), 3),
+        "tick_net_move": round(float(payload.tick_net_move or 0.0), 2),
+    }
 
     # Keep live broker candlestick history fresh for Live Lines View
     _merge_latest_bars(payload.latest_bars, payload.bid)
@@ -1092,11 +1398,50 @@ def evaluate_market(payload: CandlePayload, x_api_key: str = Header(None)):
     if ml_model is not None:
         prob_sell, prob_hold, prob_buy = _predict_class_probs(ml_model, X_live)
 
+    # Snapshot latest live feature vector for exact /feedback/open alignment
+    latest_live_features.clear()
+    latest_live_features.update({
+        "feat_ema_spread": float(X_live["feat_ema_spread"].iloc[0]),
+        "feat_price_ema50": float(X_live["feat_price_ema50"].iloc[0]),
+        "feat_rsi": float(X_live["feat_rsi"].iloc[0]),
+        "feat_macd": float(X_live["feat_macd"].iloc[0]),
+        "feat_momentum": float(X_live["feat_momentum"].iloc[0]),
+        "m5_atr": round(float(payload.m5_atr), 4) if payload.m5_atr is not None else None,
+        "xgb_probs": {
+            "buy": round(float(prob_buy), 4),
+            "sell": round(float(prob_sell), 4),
+            "hold": round(float(prob_hold), 4),
+        },
+    })
+
+    active_cooldowns = _refresh_mode_cooldowns()
     mode_results: List[dict] = []
     orders_to_execute: List[dict] = []
     new_db_logs: List[TradeLog] = []
 
     def _run_mode_and_collect(mode_name: str):
+        if mode_name in active_cooldowns:
+            cd = active_cooldowns[mode_name]
+            res_cd = {
+                "mode": mode_name,
+                "action": "HOLD",
+                "orders_to_open": 0,
+                "entry_price": 0.0,
+                "sl": 0.0,
+                "tp": 0.0,
+                "confidence": 0.0,
+                "xgb_prob": round(float(prob_hold), 4),
+                "lot_size": bot_state["lot_size"],
+                "comment": mode_name,
+                "signal_reason": (
+                    f"[{mode_name}] Loss Cooldown Active "
+                    f"({cd['remaining_text']} left — {cd['consecutive_losses']} consecutive losses)"
+                ),
+            }
+            mode_results.append(res_cd)
+            last_signal_by_mode[mode_name] = "HOLD"
+            return
+
         if positions_by_mode is not None:
             mode_open_count = int(positions_by_mode.get(mode_name, 0))
         else:
@@ -1128,6 +1473,7 @@ def evaluate_market(payload: CandlePayload, x_api_key: str = Header(None)):
                 "sl": res_m["sl"],
                 "tp": res_m["tp"],
                 "confidence": res_m["confidence"],
+                "xgb_prob": res_m["xgb_prob"],
                 "lot_size": res_m["lot_size"],
                 "comment": res_m["comment"],
                 "signal_reason": res_m["signal_reason"],
@@ -1137,6 +1483,7 @@ def evaluate_market(payload: CandlePayload, x_api_key: str = Header(None)):
         if res_m["action"] in ("BUY", "SELL") and res_m["action"] != prev_mode_sig:
             new_db_logs.append(
                 TradeLog(
+                    symbol=bot_state.get("symbol") or MT5_SYMBOL,
                     action=res_m["action"],
                     price=res_m["entry_price"],
                     sl=res_m["sl"],
@@ -1202,7 +1549,323 @@ def evaluate_market(payload: CandlePayload, x_api_key: str = Header(None)):
         "multi_ai_unlocked": bot_state["multi_ai_unlocked"],
         "max_core_models": MAX_CORE_AI_MODELS,
         "max_models": _max_models_limit(),
+        "tick_telemetry": bot_state["tick_telemetry"],
+        "mode_cooldowns": bot_state["mode_cooldowns"],
+        "xgb_probs": latest_live_features.get("xgb_probs", {"buy": 0.0, "sell": 0.0, "hold": 1.0}),
         "manual_orders": queued_manual,
+    }
+
+# --- Trade Feedback & Learning Loop Endpoints ---
+@app.post("/feedback/open")
+def record_feedback_open(req: FeedbackOpenRequest, x_api_key: str = Header(None)):
+    if x_api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid API Key")
+
+    opened_dt = _parse_iso_datetime(req.opened_at)
+    hour_val = req.hour_of_day if req.hour_of_day is not None else opened_dt.hour
+    mode_norm = str(req.mode or "UNKNOWN").strip().upper()
+    dir_norm = str(req.direction or "BUY").strip().upper()
+    symbol_val = req.symbol or bot_state.get("symbol") or MT5_SYMBOL
+
+    db = SessionLocal()
+    try:
+        existing = db.query(TradeFeedback).filter(TradeFeedback.ticket == req.ticket).first()
+        if existing is None:
+            row = TradeFeedback(
+                ticket=req.ticket,
+                symbol=symbol_val,
+                mode=mode_norm,
+                direction=dir_norm,
+                entry_price=round(float(req.entry_price), 2),
+                exit_price=None,
+                profit=None,
+                outcome=None,
+                spread=round(float(req.spread), 4) if req.spread is not None else None,
+                m15_rsi=round(float(req.m15_rsi), 2) if req.m15_rsi is not None else None,
+                m15_atr=round(float(req.m15_atr), 4) if req.m15_atr is not None else None,
+                m5_atr=round(float(req.m5_atr), 4) if req.m5_atr is not None else None,
+                buy_pressure_ratio=round(float(req.buy_pressure_ratio), 4) if req.buy_pressure_ratio is not None else None,
+                sell_pressure_ratio=round(float(req.sell_pressure_ratio), 4) if req.sell_pressure_ratio is not None else None,
+                tick_velocity=round(float(req.tick_velocity), 3) if req.tick_velocity is not None else None,
+                xgb_prob=round(float(req.xgb_prob), 4) if req.xgb_prob is not None else None,
+                hour_of_day=int(hour_val),
+                opened_at=opened_dt,
+                closed_at=None,
+            )
+            db.add(row)
+        else:
+            existing.symbol = symbol_val
+            existing.mode = mode_norm
+            existing.direction = dir_norm
+            existing.entry_price = round(float(req.entry_price), 2)
+            existing.spread = round(float(req.spread), 4) if req.spread is not None else existing.spread
+            existing.m15_rsi = round(float(req.m15_rsi), 2) if req.m15_rsi is not None else existing.m15_rsi
+            existing.m15_atr = round(float(req.m15_atr), 4) if req.m15_atr is not None else existing.m15_atr
+            existing.m5_atr = round(float(req.m5_atr), 4) if req.m5_atr is not None else existing.m5_atr
+            existing.buy_pressure_ratio = (
+                round(float(req.buy_pressure_ratio), 4)
+                if req.buy_pressure_ratio is not None
+                else existing.buy_pressure_ratio
+            )
+            existing.sell_pressure_ratio = (
+                round(float(req.sell_pressure_ratio), 4)
+                if req.sell_pressure_ratio is not None
+                else existing.sell_pressure_ratio
+            )
+            existing.tick_velocity = (
+                round(float(req.tick_velocity), 3)
+                if req.tick_velocity is not None
+                else existing.tick_velocity
+            )
+            existing.xgb_prob = round(float(req.xgb_prob), 4) if req.xgb_prob is not None else existing.xgb_prob
+            existing.hour_of_day = int(hour_val)
+            existing.opened_at = opened_dt
+        db.commit()
+    finally:
+        db.close()
+
+    # Cache exact XGBoost feature vector for this ticket
+    safe_atr = float(req.m15_atr) if (req.m15_atr and req.m15_atr > 0) else 1.0
+    if req.ema20 is not None and req.ema50 is not None:
+        feat_snap = {
+            "feat_ema_spread": (float(req.ema20) - float(req.ema50)) / safe_atr,
+            "feat_price_ema50": (float(req.entry_price) - float(req.ema50)) / safe_atr,
+            "feat_rsi": float(req.m15_rsi if req.m15_rsi is not None else 50.0) / 100.0,
+            "feat_macd": float(req.macd_hist or 0.0) / safe_atr,
+            "feat_momentum": float(req.momentum or 0.0) / safe_atr,
+        }
+    elif all(k in latest_live_features for k in FEATURE_COLS):
+        feat_snap = {k: float(latest_live_features[k]) for k in FEATURE_COLS}
+    else:
+        feat_snap = None
+
+    if feat_snap is not None:
+        feedback_feature_cache[str(req.ticket)] = feat_snap
+        _save_feedback_cache()
+
+    print(
+        f"[FEEDBACK OPEN] ticket={req.ticket} mode={mode_norm} {dir_norm} @ {req.entry_price:.2f} "
+        f"| spread={req.spread} rsi={req.m15_rsi} m15_atr={req.m15_atr} m5_atr={req.m5_atr} "
+        f"xgb={req.xgb_prob} hr={hour_val}"
+    )
+    return {
+        "status": "recorded",
+        "ticket": req.ticket,
+        "symbol": symbol_val,
+        "mode": mode_norm,
+        "direction": dir_norm,
+        "hour_of_day": int(hour_val),
+    }
+
+@app.post("/feedback/close")
+def record_feedback_close(req: FeedbackCloseRequest, x_api_key: str = Header(None)):
+    if x_api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid API Key")
+
+    closed_dt = _parse_iso_datetime(req.closed_at)
+    outcome_val = 1 if float(req.profit) > 0 else 0
+
+    db = SessionLocal()
+    try:
+        row = db.query(TradeFeedback).filter(TradeFeedback.ticket == req.ticket).first()
+        if row is None:
+            return {"status": "not_found", "ticket": req.ticket}
+
+        already_closed = row.outcome is not None
+        row.exit_price = round(float(req.exit_price), 2)
+        row.profit = round(float(req.profit), 2)
+        row.outcome = outcome_val
+        row.closed_at = closed_dt
+        db.commit()
+
+        mode_name = row.mode
+        cooldowns = _refresh_mode_cooldowns(db)
+    finally:
+        db.close()
+
+    outcome_lbl = "WIN" if outcome_val == 1 else "LOSS"
+    if not already_closed:
+        print(
+            f"[FEEDBACK CLOSE] ticket={req.ticket} mode={mode_name} exit={req.exit_price:.2f} "
+            f"profit={req.profit:+.2f} -> {outcome_lbl}"
+        )
+        if mode_name in cooldowns:
+            print(f"[LOSS COOLDOWN TRIGGERED] {cooldowns[mode_name]['reason']}")
+
+    return {
+        "status": "already_closed" if already_closed else "closed",
+        "ticket": req.ticket,
+        "mode": mode_name,
+        "exit_price": round(float(req.exit_price), 2),
+        "profit": round(float(req.profit), 2),
+        "outcome": outcome_val,
+        "mode_cooldowns": cooldowns,
+    }
+
+@app.post("/model/retrain-from-feedback")
+def retrain_from_feedback():
+    global ml_model, rf_model, et_model
+
+    db = SessionLocal()
+    try:
+        closed_rows = (
+            db.query(TradeFeedback)
+            .filter(TradeFeedback.outcome.isnot(None))
+            .order_by(TradeFeedback.closed_at.asc(), TradeFeedback.opened_at.asc())
+            .all()
+        )
+        open_count = db.query(TradeFeedback).filter(TradeFeedback.outcome.is_(None)).count()
+    finally:
+        db.close()
+
+    total_closed = len(closed_rows)
+    total_wins = sum(1 for r in closed_rows if r.outcome == 1)
+    total_losses = total_closed - total_wins
+    overall_wr = round((total_wins / total_closed) * 100.0, 2) if total_closed > 0 else 0.0
+
+    # 1) Per-mode win rate & PnL breakdown
+    mode_buckets: Dict[str, dict] = {}
+    for r in closed_rows:
+        m = str(r.mode or "UNKNOWN").upper()
+        b = mode_buckets.setdefault(m, {"total": 0, "wins": 0, "losses": 0, "total_profit": 0.0})
+        b["total"] += 1
+        if r.outcome == 1:
+            b["wins"] += 1
+        else:
+            b["losses"] += 1
+        b["total_profit"] += float(r.profit or 0.0)
+
+    per_mode: Dict[str, dict] = {}
+    for m, b in sorted(mode_buckets.items()):
+        wr = round((b["wins"] / b["total"]) * 100.0, 2) if b["total"] > 0 else 0.0
+        per_mode[m] = {
+            "total": b["total"],
+            "wins": b["wins"],
+            "losses": b["losses"],
+            "win_rate_pct": wr,
+            "total_profit": round(b["total_profit"], 2),
+            "avg_profit": round(b["total_profit"] / b["total"], 2) if b["total"] > 0 else 0.0,
+        }
+
+    # 2) Average spread on losses vs wins
+    loss_spreads = [float(r.spread) for r in closed_rows if r.outcome == 0 and r.spread is not None]
+    win_spreads = [float(r.spread) for r in closed_rows if r.outcome == 1 and r.spread is not None]
+    avg_spread_losses = round(float(np.mean(loss_spreads)), 4) if loss_spreads else None
+    avg_spread_wins = round(float(np.mean(win_spreads)), 4) if win_spreads else None
+
+    # 3) Worst trading hours (UTC)
+    hour_buckets: Dict[int, dict] = {}
+    for r in closed_rows:
+        hr = r.hour_of_day if r.hour_of_day is not None else (r.opened_at.hour if r.opened_at else 0)
+        hb = hour_buckets.setdefault(int(hr), {"hour_of_day": int(hr), "total": 0, "wins": 0, "losses": 0, "total_profit": 0.0})
+        hb["total"] += 1
+        if r.outcome == 1:
+            hb["wins"] += 1
+        else:
+            hb["losses"] += 1
+        hb["total_profit"] += float(r.profit or 0.0)
+
+    worst_hours = []
+    for hr, hb in hour_buckets.items():
+        wr = round((hb["wins"] / hb["total"]) * 100.0, 2) if hb["total"] > 0 else 0.0
+        worst_hours.append({
+            "hour_of_day": hr,
+            "hour_label": f"{hr:02d}:00 UTC",
+            "total": hb["total"],
+            "wins": hb["wins"],
+            "losses": hb["losses"],
+            "win_rate_pct": wr,
+            "total_profit": round(hb["total_profit"], 2),
+        })
+    worst_hours.sort(key=lambda x: (x["win_rate_pct"], x["total_profit"], -x["losses"]))
+
+    # Print diagnostic report to backend stdout logs
+    print("=" * 68)
+    print(f"[FEEDBACK ANALYTICS] Closed Trades: {total_closed} (Open: {open_count}) | Overall WR: {overall_wr}% ({total_wins}W / {total_losses}L)")
+    print("[FEEDBACK ANALYTICS] Per-Mode Win Rate:")
+    if per_mode:
+        for m, stats in per_mode.items():
+            print(
+                f"  - {m:<12} | {stats['total']:>3} trades ({stats['wins']}W/{stats['losses']}L) "
+                f"| WR: {stats['win_rate_pct']:>5.1f}% | PnL: {stats['total_profit']:+.2f}"
+            )
+    else:
+        print("  - (no closed trades recorded yet)")
+    print(
+        f"[FEEDBACK ANALYTICS] Avg Spread on Losses: {avg_spread_losses if avg_spread_losses is not None else 'N/A'} "
+        f"| Avg Spread on Wins: {avg_spread_wins if avg_spread_wins is not None else 'N/A'}"
+    )
+    print("[FEEDBACK ANALYTICS] Worst Trading Hours (UTC):")
+    if worst_hours:
+        for h in worst_hours[:5]:
+            print(
+                f"  - {h['hour_label']} | {h['total']} trades ({h['wins']}W/{h['losses']}L) "
+                f"| WR: {h['win_rate_pct']:>5.1f}% | PnL: {h['total_profit']:+.2f}"
+            )
+    else:
+        print("  - (no hourly data yet)")
+
+    retrained = False
+    if total_closed >= MIN_RETRAIN_CLOSED_TRADES:
+        X_hist, y_hist = _build_historical_training_data(historical_bars)
+        w_hist = np.ones(len(X_hist), dtype=float)
+
+        fb_rows_feat = []
+        fb_targets = []
+        fb_weights = []
+        denom = max(total_closed - 1, 1)
+        for idx, r in enumerate(closed_rows):
+            fb_rows_feat.append(_extract_feedback_features(r))
+            direction = str(r.direction or "").upper()
+            if r.outcome == 1:
+                y_cls = 2 if direction == "BUY" else 0
+            else:
+                # Failed entry -> teach XGBoost to HOLD/abstain under these market conditions
+                y_cls = 1
+            fb_targets.append(y_cls)
+            # Sample weight ramps up smoothly to favor more recent live outcomes (2.5 -> 6.0)
+            recency_frac = idx / denom
+            fb_weights.append(2.5 + 3.5 * (recency_frac ** 1.5))
+
+        X_fb = pd.DataFrame(fb_rows_feat)[FEATURE_COLS]
+        y_fb = np.array(fb_targets, dtype=int)
+        w_fb = np.array(fb_weights, dtype=float)
+
+        X_combined = pd.concat([X_hist, X_fb], ignore_index=True)
+        y_combined = np.concatenate([y_hist, y_fb])
+        w_combined = np.concatenate([w_hist, w_fb])
+
+        ml_model, rf_model, et_model = _fit_and_save_models(X_combined, y_combined, sample_weight=w_combined)
+        retrained = True
+        bot_state["model_status"] = f"XGBoost Retrained ({total_closed} live trades + {len(X_hist)} bars)"
+        message = (
+            f"Retrained XGBoost & Ensemble using {total_closed} closed live trades "
+            f"(recency weights 2.5x–6.0x) + {len(X_hist)} historical bars."
+        )
+        print(f"[FEEDBACK RETRAIN] SUCCESS: {message}")
+    else:
+        message = (
+            f"Analytics computed from {total_closed} closed trade(s). "
+            f"Need at least {MIN_RETRAIN_CLOSED_TRADES} closed trades to retrain XGBoost "
+            f"({MIN_RETRAIN_CLOSED_TRADES - total_closed} more needed)."
+        )
+        print(f"[FEEDBACK RETRAIN] SKIPPED: {message}")
+    print("=" * 68)
+
+    return {
+        "retrained": retrained,
+        "min_required": MIN_RETRAIN_CLOSED_TRADES,
+        "closed_trades": total_closed,
+        "open_trades": open_count,
+        "wins": total_wins,
+        "losses": total_losses,
+        "overall_win_rate_pct": overall_wr,
+        "per_mode": per_mode,
+        "avg_spread_on_losses": avg_spread_losses,
+        "avg_spread_on_wins": avg_spread_wins,
+        "worst_trading_hours": worst_hours[:8],
+        "model_status": bot_state["model_status"],
+        "message": message,
     }
 
 @app.post("/backtest")
@@ -1352,6 +2015,7 @@ def get_logs(
         query = db.query(TradeLog)
         query = _apply_log_date_filters(query, start_date, end_date)
         logs = query.order_by(TradeLog.id.desc()).limit(limit).all()
+        cooldowns = _refresh_mode_cooldowns(db)
     finally:
         db.close()
     return {
@@ -1363,6 +2027,8 @@ def get_logs(
         "max_core_models": MAX_CORE_AI_MODELS,
         "max_models": _max_models_limit(),
         "open_positions": bot_state["open_positions"],
+        "tick_telemetry": bot_state["tick_telemetry"],
+        "mode_cooldowns": cooldowns,
         "state": bot_state,
         "logs": logs,
     }
